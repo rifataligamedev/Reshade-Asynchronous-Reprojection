@@ -29,8 +29,8 @@ struct MaxLevel {
 };
 
 // The shader enables the sparse path only when both active map dimensions are >= 16.
-// Mirrors cs_tether_max: each level combines four already-quantized reaches separated by
-// the previous level's side. check_grid builds the reach map with the original log2/floor/exp2 rule.
+// The CPU oracle pre-quantizes with the original log2/floor/exp2 rule; HLSL folds this into
+// cs_tether_max's first level. Subsequent levels combine four reaches with max().
 static std::vector<MaxLevel> build_sparse_max(const Grid& input) {
     const std::uint32_t extent = std::min({input.width, input.height, 35u});
     std::uint32_t level_count = 0;
