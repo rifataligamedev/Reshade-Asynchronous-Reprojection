@@ -1320,6 +1320,8 @@ void render_thread() {
     CameraSearchWorker camera_worker;
     // (on by default since 2.2: off only when CameraUse=0 passes "0")
     const bool camera_use = [] { wchar_t v[4] = {}; return !(GetEnvironmentVariableW(L"FW_CAMERA_USE", v, 4) && v[0] == L'0'); }();
+    // Experimental: let NGX Latewarp use the same deadline-gated intake queue as XPAR's own warp.
+    const bool split_latewarp = [] { wchar_t v[4] = {}; return GetEnvironmentVariableW(L"FW_SPLIT_LATEWARP", v, 4) && v[0] == L'1'; }();
     // (the intake between the warps, on unless IntakeBetweenWarps=0 passes "0" - see Renderer::set_intake_gate)
     renderer.set_intake_gate([] { wchar_t v[4] = {}; return !(GetEnvironmentVariableW(L"FW_INTAKE_GATE", v, 4) && v[0] == L'0'); }());
     if (g_app.game_intake) renderer.set_intake_gate(false);  // (the intake in the game: no warps here to fit between - see App::game_intake)
@@ -2422,7 +2424,8 @@ void render_thread() {
         // the realtime queue). Switched only while no frame is being taken in.
         {
             // (and always while it warps only: the sets handed over are split queues' sets - see Renderer::import_shown)
-            const bool want_split = renderer.warp_only() || (paced && (settings.warp_engine == 1 || !latewarp.ready()));
+            // Opt-in until validated on NGX-supported hardware: Latewarp reads the stable shown set while intake writes the back set.
+            const bool want_split = renderer.warp_only() || (paced && (settings.warp_engine == 1 || !latewarp.ready() || split_latewarp));
             if (want_split != renderer.split() && intake.slot < 0) {
                 if (renderer.intake_pending() && renderer.show_intake()) commit_incoming();
                 if (!renderer.intake_pending() && renderer.set_split(want_split)) {
