@@ -2,7 +2,7 @@
 
 Branch: `adaptive-present-lead-experiment`
 
-This is an isolated experiment based on `performance-investigation`. It changes only the automatic present-lead controller in `src/presenter/main.cpp`.
+This experiment is integrated into `consolidated-testing` and is selected at runtime with `FW_ADAPTIVE_PRESENT_LEAD=1`. Without that variable, the established controller remains in use.
 
 ## Why
 
@@ -31,6 +31,6 @@ Also check camera-motion smoothness: the lead changes the planned wake-up/camera
 
 ## Safety and status
 
-- This branch is not merged and does not change the normal `performance-investigation` branch.
+- The experiment is opt-in in `consolidated-testing`; the default controller remains the established 120-present / P99 / 0.03 ms-upward-slew behavior.
 - No Windows build, D3D12 runtime test, PresentMon capture, or Pascal GPU test has been performed here.
-- Keep the experiment opt-in by testing this branch separately. Do not treat it as a proven improvement until the above A/B measurements pass.
+- Do not treat it as a proven improvement until the above A/B measurements pass.
