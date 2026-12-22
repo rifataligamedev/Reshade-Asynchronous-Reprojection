@@ -4740,12 +4740,12 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
     }
     tt_half_u[p] = float4(tf_b[c] - tt_tb_t.Load(int3(p, 0)), tf_z[c], 0);  // (the last pass's correction - see cs_tether_step)
 }
-[numthreads(16, 16, 1)] static const int kTfFastOut = 16, kTfFastHalo = 4, kTfFastSide = kTfFastOut + 2 * kTfFastHalo;
+static const int kTfFastOut = 16, kTfFastHalo = 4, kTfFastSide = kTfFastOut + 2 * kTfFastHalo;
 groupshared float2 tff_a[kTfFastSide * kTfFastSide];
 groupshared float2 tff_b[kTfFastSide * kTfFastSide];
 groupshared float tff_z[kTfFastSide * kTfFastSide];
 groupshared float2 tff_t[kTfFastSide * kTfFastSide];
-void cs_tether_fine_fast(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
+[numthreads(16, 16, 1)] void cs_tether_fine_fast(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
     const int2 hs = int2(tether_blocks());
     const int2 o = int2(gid.xy) * kTfFastOut - kTfFastHalo;
     // (alpha + 16384, set_tether_skip: a group whose 16 x 16 blocks - 2 x 2 spans' tiles - have no tear within reach writes them as
@@ -4802,7 +4802,7 @@ void cs_tether_fine_fast(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, ui
     }
     const int2 p = int2(gid.xy) * kTfFastOut + int2(gt.xy);
     if (any(p >= hs)) return;
-    const uint c = uint(int(gt.x) + kTfFastHalo + (int(gt.y) + kTfFastHalo) * kTfFastSide);  // (three or five passes; both are odd, so the final result is in tff_b)
+    const uint c = uint(int(gt.x) + kTfFastHalo + (int(gt.y) + kTfFastHalo) * kTfFastSide);  // (three passes: a > b > a > b)
     if (quiet) {
         const float4 d = tt_half_t.Load(int3(p, 0));
         tt_half_u[p] = float4(d.xy - tt_tb_t.Load(int3(p, 0)), d.z, 0);
