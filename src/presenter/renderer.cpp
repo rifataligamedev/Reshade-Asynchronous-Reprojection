@@ -4665,9 +4665,9 @@ float tether_limit_at(int2 p, bool have_span, float detail) {
     const float2 solved = dp.xy + (count > 0 ? corr / count : float2(0, 0));
     tt_half_u[p] = float4(alpha < 0 ? solved - tt_tb_t.Load(int3(p, 0)) : solved, dp.z, dp.w);  // (w: the block's detail - see cs_tether_init)
 }
-// The solver's fine end - step 2 once, then step 1 four times, the default (set_tether_iterations) - in one dispatch: a 16 x 16
-// group's blocks and 6 around them (2 + 4 x 1, as far as five passes reach) in groupshared, the five passes between barriers.
-// The same pairs, the same arithmetic, the same order: the same result as five cs_tether_step passes, without four dispatches
+// The solver's fine end - normally step 2 once, then step 1 four times; the opt-in Pascal experiment stops after two step-1
+// passes. One dispatch works on a 16 x 16 group's blocks and the surrounding halo in groupshared memory.
+// The default five-pass path uses the same pairs, arithmetic and order as five cs_tether_step passes, without four dispatches
 // and the round trips through memory between them. Blocks by the tile's edge go wrong pass by pass - their neighbours outside
 // it are missing - but none of them reaches the 16 x 16 the group writes.
 static const int kTfOut = 16, kTfHalo = 6, kTfSide = kTfOut + 2 * kTfHalo;
@@ -4735,7 +4735,7 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
     }
     const int2 p = int2(gid.xy) * kTfOut + int2(gt.xy);
     if (any(p >= hs)) return;
-    const uint c = uint(int(gt.x) + kTfHalo + (int(gt.y) + kTfHalo) * kTfSide);  // (five passes: a > b > a > b > a > b)
+    const uint c = uint(int(gt.x) + kTfHalo + (int(gt.y) + kTfHalo) * kTfSide);  // (three or five passes; both are odd, so the final result is in tf_b)
     if (quiet) {
         const float4 d = tt_half_t.Load(int3(p, 0));
         tt_half_u[p] = float4(d.xy - tt_tb_t.Load(int3(p, 0)), d.z, 0);
