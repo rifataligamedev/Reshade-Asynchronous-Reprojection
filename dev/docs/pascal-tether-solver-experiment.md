@@ -38,6 +38,6 @@ Use repeatable captures and compare several runs. Reject the experiment if it pr
 
 - Source-level control-flow review performed.
 - Three-pass output-buffer selection checked by inspection; both variants finish in the same buffer because both use an odd number of passes.
-- Added separate GPU timestamp markers for the solver stage, so its cost can be measured independently from field preparation.
+- Added separate GPU timestamp markers for the solver stage and included its average time in the presenter's existing "refresh warp GPU by pass" log.
 - Not built with MSVC/FXC, not run through D3D12, and not tested on Pascal hardware.
 - This is an experiment branch only; it is not enabled by default and must not be merged without build, GPU timing, and visual A/B validation.
