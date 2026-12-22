@@ -29,7 +29,8 @@ struct MaxLevel {
 };
 
 // The shader enables the sparse path only when both active map dimensions are >= 16.
-// Mirrors cs_tether_max: each level combines four samples separated by the previous level's side.
+// Mirrors cs_tether_max: the first level quantizes each input exactly like cs_tether_span, then
+// every level combines four samples separated by the previous level's side.
 static std::vector<MaxLevel> build_sparse_max(const Grid& input) {
     const std::uint32_t extent = std::min({input.width, input.height, 35u});
     std::uint32_t level_count = 0;
@@ -142,8 +143,10 @@ static float span_brute_at(const Grid& input, const std::vector<float>& reaches,
 }
 
 static bool check_grid(const Grid& grid, const char* label) {
-    const auto levels = build_sparse_max(grid);
     const auto reaches = build_reaches(grid);
+    const Grid reach_grid{grid.width, grid.height, reaches};
+    // The pyramid stores the original solver's per-tile power-of-two reach, not raw need values.
+    const auto levels = build_sparse_max(reach_grid);
     for (std::uint32_t y = 0; y < grid.height; ++y) {
         for (std::uint32_t x = 0; x < grid.width; ++x) {
             const float expected = span_brute_at(grid, reaches, x, y);

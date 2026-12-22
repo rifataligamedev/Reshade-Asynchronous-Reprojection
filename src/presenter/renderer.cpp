@@ -7085,14 +7085,30 @@ RWTexture2D<float> tt_need_u : register(u0);
 // whose top-left corner is the texel. The five levels are built from the need map.
 Texture2D<float> tt_max_src_t : register(t22);
 RWTexture2D<float> tt_max_out_u : register(u0);
+// Match the original cs_tether_span calculation per source tile. Do not replace this
+// with raw-value threshold comparisons: floating-point log2 can round a value immediately
+// below a power of two up to that exponent before floor() is applied.
+float tether_span_reach(float need) {
+    need = min(need, 64.0);
+    if (need <= 0.0) return 0.0;
+    return need < 1.0 ? 1.0 : exp2(floor(log2(need)));
+}
 [numthreads(8, 8, 1)] void cs_tether_max(uint3 id : SV_DispatchThreadID) {
     const uint side = max(1u, uint(alpha + 0.5));
     if (any(id.xy + uint2(side, side) >= grid)) return;
     const int2 p = int2(id.xy), d = int2(side, 0), e = int2(0, side);
-    const float a = tt_max_src_t.Load(int3(p, 0));
-    const float b = tt_max_src_t.Load(int3(p + d, 0));
-    const float c = tt_max_src_t.Load(int3(p + e, 0));
-    const float f = tt_max_src_t.Load(int3(p + d + e, 0));
+    float a = tt_max_src_t.Load(int3(p, 0));
+    float b = tt_max_src_t.Load(int3(p + d, 0));
+    float c = tt_max_src_t.Load(int3(p + e, 0));
+    float f = tt_max_src_t.Load(int3(p + d + e, 0));
+    // The first level reads the unquantized need map. Quantize each input separately;
+    // subsequent levels combine already-quantized reaches with max().
+    if (side == 1) {
+        a = tether_span_reach(a);
+        b = tether_span_reach(b);
+        c = tether_span_reach(c);
+        f = tether_span_reach(f);
+    }
     tt_max_out_u[id.xy] = max(max(a, b), max(c, f));
 }
 
