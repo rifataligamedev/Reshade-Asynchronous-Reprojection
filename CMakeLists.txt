@@ -89,6 +89,10 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(tether_span_tests tests/tether_span_tests.cpp)
+  target_link_libraries(tether_span_tests PRIVATE fw_options)
+  add_test(NAME tether_span COMMAND tether_span_tests)
+
   add_executable(motion_search_tests tests/motion_search_tests.cpp)
   target_link_libraries(motion_search_tests PRIVATE fw_options)
   add_test(NAME motion_search COMMAND motion_search_tests)
