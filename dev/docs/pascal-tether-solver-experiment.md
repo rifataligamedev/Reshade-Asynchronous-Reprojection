@@ -14,7 +14,7 @@ With `FW_TETHER_FINE_PASSES=3`, the experimental path performs three passes inst
 - one pass at step 2
 - two passes at step 1
 
-The existing shader, textures, queue structure, output resolution, and all other warp stages remain in place. The normal five-pass path remains the default. Set the environment variable before launching the presenter; the setting is read once when the solver first runs.
+The existing textures, queue structure, output resolution, and all other warp stages remain in place. The normal five-pass shader is unchanged and remains the default. The three-pass version is a separate optional shader; if it fails to compile, XPAR falls back to the normal shader. Set the environment variable before launching the presenter; the setting is read once when the solver first runs.
 
 Both pass counts are odd, so the result is written to the same final groupshared buffer. The tile halo and load pattern are intentionally unchanged in this first experiment to keep the change narrow.
 
@@ -28,7 +28,7 @@ This does **not** mean the whole warp becomes 40% faster: the rest of the solver
 
 On the same scene and camera movement, compare the default path against `FW_TETHER_FINE_PASSES=3`:
 
-- GPU time for the continuous-warp field / solve passes
+- GPU time for the continuous-warp field preparation and solver stages (the solver now has its own timestamp markers)
 - total warp GPU time and missed refresh deadlines
 - visible tearing, stretching, edge stability, and motion smoothness
 
@@ -37,6 +37,7 @@ Use repeatable captures and compare several runs. Reject the experiment if it pr
 ## Validation status
 
 - Source-level control-flow review performed.
-- Three-pass output-buffer selection checked by inspection.
+- Three-pass output-buffer selection checked by inspection; both variants finish in the same buffer because both use an odd number of passes.
+- Added separate GPU timestamp markers for the solver stage, so its cost can be measured independently from field preparation.
 - Not built with MSVC/FXC, not run through D3D12, and not tested on Pascal hardware.
 - This is an experiment branch only; it is not enabled by default and must not be merged without build, GPU timing, and visual A/B validation.
