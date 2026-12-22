@@ -18,14 +18,15 @@ Set these environment variables before starting the presenter:
 
 | Variable | Effect | Default |
 |---|---|---|
-| `FW_TETHER_SPAN_PYRAMID=1` | Enables the optional tether-span pyramid | Off |
+| `FW_ADAPTIVE_PRESENT_LEAD=1` | Enables the faster present-lead controller (60-sample windows, P95, faster upward adjustment) | Established controller |
+| `FW_TETHER_SPAN_PYRAMID=1` | Enables the optional tether-span pyramid; `=0` or unset leaves it off | Off |
 | `FW_TETHER_FINE_PASSES=3` | Selects the optional three-pass fine tether solver, if its shader pipeline compiled successfully | Original five-pass solver |
 
-The adaptive present-lead changes are part of the current automatic controller; they do not require a separate environment variable. The manual present-lead setting remains available as before.
+The faster adaptive present-lead experiment is included but now requires `FW_ADAPTIVE_PRESENT_LEAD=1`. Without it, XPAR retains the established controller (120 matched presents, P99, and the original upward slew limit). The manual present-lead setting remains available as before.
 
 ## Suggested first test
 
-Build and run this branch as one package. Start with both tether switches unset so the baseline path remains in use while the integrated adaptive present-lead change is evaluated. Then enable each optional tether experiment separately, without changing builds, to compare its effect. Keep the same game scene, display mode, resolution, refresh rate, and GPU clock behavior for each comparison.
+Build and run this branch as one package. Start with all three switches unset so the established controller and original tether solver remain in use. Then enable one experiment at a time, without changing builds, to compare its effect. Keep the same game scene, display mode, resolution, refresh rate, and GPU clock behavior for each comparison.
 
 For presentation-path diagnosis, follow `dev/docs/presentation-path-investigation.md`. The diagnostic script requires a separately obtained PresentMon executable; it is not needed just to build or run XPAR.
 
@@ -34,7 +35,7 @@ For presentation-path diagnosis, follow `dev/docs/presentation-path-investigatio
 - The changes have been integrated into this branch and source files have been checked for the expected combined changes.
 - This integration has **not** been built with Windows/MSVC/FXC, run through D3D12, or tested on a Pascal GPU.
 - The three-pass solver and tether-span pyramid remain optional because their real GPU performance and image quality have not been validated.
-- The adaptive present-lead experiment also needs Windows capture and smoothness testing. Faster lead adaptation is a hypothesis, not a measured performance win.
+- The adaptive present-lead experiment also needs Windows capture and smoothness testing. Faster lead adaptation is a hypothesis, not a measured performance win. It is opt-in so the default behavior remains the established controller.
 - Do not interpret successful GitHub merges as proof that the combined branch compiles or behaves correctly.
 
 The goal is one build for all testing. Keep this branch as the single integration target and add future experiments here after reviewing them for compatibility.
