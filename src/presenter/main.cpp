@@ -1405,9 +1405,9 @@ void render_thread() {
     // Automatic present lead: as late as the warp still makes its refresh. Per warped frame, the time from the
     // planned wake-up to its GPU work finished (ready, a window of them), and the refreshes from its target vblank
     // to the screen: the usual count (the most common of a window) or more (late: missed its refresh).
-    // target = p99 of ready + margin; the margin grows with late frames and shrinks slowly while there are none.
-    // The lead in use glides towards the target a little each refresh (a jump would move the camera's time by
-    // as much in one refresh: a visible hitch).
+    // target = a high percentile of ready + margin; the margin grows with late frames and shrinks slowly while there are none.
+    // The lead glides towards its target. Rising GPU pressure responds faster than recovery, while
+    // a small per-refresh step avoids a sudden camera-time shift.
     struct AutoLead {
         double lead_ms = 3.0, target_ms = 3.0, margin_ms = 0.75;
         std::vector<double> ready;
@@ -2412,7 +2412,7 @@ void render_thread() {
         // per refresh (a new target is always a later vblank than the previous one).
         if (settings.present_lead_auto && vblank.valid()) {
             const double d = auto_lead.target_ms - auto_lead.lead_ms;
-            auto_lead.lead_ms += std::clamp(d, -0.01, 0.03);  // per refresh: at most 1.2 ms/s down, 3.6 ms/s up
+            auto_lead.lead_ms += std::clamp(d, -0.01, 0.08);  // per refresh: at most 1.2 ms/s down, 9.6 ms/s up
         }
         const double lead_ms = settings.present_lead_auto ? auto_lead.lead_ms : double(settings.present_lead_ms);
         const bool paced = lead_ms > 0 && vblank.valid();
@@ -3327,8 +3327,8 @@ void render_thread() {
                     }
                 }
             }
-            // Once a second of matched presents: the usual refresh count, and the lead from the warp's measured time.
-            if (auto_lead.matched >= 120) {
+            // Evaluate twice as often to react sooner to sustained timing changes, not individual frames.
+            if (auto_lead.matched >= 60) {
                 int mode = 0;
                 for (int k = 1; k < 8; ++k) if (auto_lead.refreshes[k] > auto_lead.refreshes[mode]) mode = k;
                 if (auto_lead.usual >= 0)
@@ -3336,23 +3336,24 @@ void render_thread() {
                                                          : std::max(auto_lead.margin_ms - 0.05, 0.5);
                 // (the usual count only from a window that mostly agrees: one of mostly late frames would hide them)
                 if (auto_lead.usual < 0 || auto_lead.refreshes[mode] * 10 >= auto_lead.matched * 9) auto_lead.usual = mode;
-                double ready_p99_ms = 0.0;
-                bool ready_p99_valid = false;
+                double ready_p95_ms = 0.0;
+                bool ready_p95_valid = false;
                 if (auto_lead.ready.size() >= 60) {
                     auto& v = auto_lead.ready;
-                    const std::size_t k = std::min(v.size() - 1, v.size() * 99 / 100);
+                    // With half-sized windows, p95 is less sensitive to one worst-case timing sample than p99.
+                    const std::size_t k = std::min(v.size() - 1, v.size() * 95 / 100);
                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-                    ready_p99_ms = v[k];
-                    ready_p99_valid = true;
-                    auto_lead.target_ms = std::clamp(ready_p99_ms + auto_lead.margin_ms, 1.0, 8.0);
+                    ready_p95_ms = v[k];
+                    ready_p95_valid = true;
+                    auto_lead.target_ms = std::clamp(ready_p95_ms + auto_lead.margin_ms, 1.0, 8.0);
                     v.clear();
                 }
                 // Only shed motion-estimation work when measured GPU completion is consuming the actual
                 // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
                 // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
                 const double pressure_reserve_ms = std::min(std::clamp(auto_lead.margin_ms * 0.5, 0.5, 1.5), lead_ms * 0.5);
-                const bool pressured = ready_p99_valid && paced && lead_ms > 0.0 &&
-                    ready_p99_ms >= lead_ms - pressure_reserve_ms;
+                const bool pressured = ready_p95_valid && paced && lead_ms > 0.0 &&
+                    ready_p95_ms >= lead_ms - pressure_reserve_ms;
                 if (pressured) {
                     auto_lead.pressure_windows = std::min(auto_lead.pressure_windows + 1, 2);
                     auto_lead.clear_windows = 0;
