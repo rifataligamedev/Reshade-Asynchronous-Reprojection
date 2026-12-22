@@ -804,24 +804,27 @@ int main(int argc, char** argv) {
         // (A) first-person weapon from motion vectors.
         renderer.reset_hud_detection();
         IngestedSource weapon_src = ingest_frame(publish(200, 0.1f, 0, true, false), false, true);
-        // Compare the complete result first; disable history fill so both runs start from identical inputs.
+        // Compare the complete result with span dithering disabled; no history/fill option is changed.
         {
             own_engine = true;
             renderer.set_tether_dither(false);
             renderer.set_tether_span_pyramid(false);
             show(weapon_src, yaw);
             const std::vector<std::uint16_t> original = px;
-            renderer.set_tether_span_pyramid(true);
-            show(weapon_src, yaw);
-            std::size_t different = 0;
-            for (std::size_t i = 0; i < std::min(original.size(), px.size()); ++i) different += original[i] != px[i];
-            EXPECT(original.size() == px.size() && different == 0,
-                   "span pyramid output is bit-identical to the original (%zu differing half values)", different);
+            const bool pyramid_ready = renderer.set_tether_span_pyramid(true);
+            EXPECT(pyramid_ready, "optional tether-span shaders compile and create their D3D12 pipelines");
+            if (pyramid_ready) {
+                show(weapon_src, yaw);
+                std::size_t different = 0;
+                for (std::size_t i = 0; i < std::min(original.size(), px.size()); ++i) different += original[i] != px[i];
+                EXPECT(original.size() == px.size() && different == 0,
+                       "span pyramid output is bit-identical to the original (%zu differing half values)", different);
+            }
             renderer.set_tether_span_pyramid(false);
             own_engine = false;
 
             // Optional same-scene GPU A/B benchmark: FW_TETHER_SPAN_BENCH=1.
-            if (std::getenv("FW_TETHER_SPAN_BENCH")) {
+            if (pyramid_ready && std::getenv("FW_TETHER_SPAN_BENCH")) {
                 const CameraBasis target = apply_rotation(source, {0, 0, 1}, yaw, 0, source.pos);
                 const Mat4 m = clip_source_to_target(projection, view_matrix(source, {}), view_matrix(target, {}));
                 const bool use_mask = renderer.no_warp_mask() != nullptr;

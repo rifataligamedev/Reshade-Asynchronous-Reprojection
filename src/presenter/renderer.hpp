@@ -480,7 +480,7 @@ public:
     void set_tether_skip(bool on) { tether_skip_ = on; }
     // Development A/B: replace the overlapping span scan with exact 2D maximum summaries.
     // Disabled until verified on a real D3D12 GPU.
-    void set_tether_span_pyramid(bool on) { tether_span_pyramid_ = on; }
+    bool set_tether_span_pyramid(bool on);
     // (the learned HUD detection alone: where nothing is learned, one pixel of each 2x2 a frame, turning - see cs_hud_count; on by
     // default, FW_HUD_SPARSE_OFF in seq_replay)
     void set_hud_sparse(bool on) { hud_sparse_ = on; }
@@ -742,6 +742,7 @@ private:
     bool seam_clobber_ = false;
 
     bool create_pipelines(std::string& error);
+    bool ensure_tether_span_pyramid_pipelines();
     std::string shader_report_;
     // The format a private copy of a game colour image is kept in: the game's own 4-byte format when it
     // holds the values exactly (10-bit, 8-bit, R11G11B10 float), half-float RGBA otherwise or when the GPU

@@ -4645,10 +4645,13 @@ float tether_sparse_rect(int2 lo, int2 hi) {
     const uint level = uint(firstbithigh(min(extent.x, extent.y)));
     const int side = 1 << level;
     const int2 last = hi - int2(side - 1, side - 1);
-    int xs[2], ys[2];
+    int xs[3], ys[3];
     int nx = 1, ny = 1;
     xs[0] = lo.x; ys[0] = lo.y;
+    const int mid_x = lo.x + side, mid_y = lo.y + side;
+    if (mid_x < last.x) xs[nx++] = mid_x;
     if (last.x != lo.x) xs[nx++] = last.x;
+    if (mid_y < last.y) ys[ny++] = mid_y;
     if (last.y != lo.y) ys[ny++] = last.y;
     float v = 0.0;
     [loop] for (int y = 0; y < ny; ++y)
@@ -7554,7 +7557,10 @@ void Renderer::set_shader_cache(const std::wstring& dir) { g_shader_cache_dir = 
 std::vector<ShaderJob> shader_jobs() {
     std::vector<ShaderJob> jobs = {{kShaders, "cs_color", "cs_5_0"}, {kShaders, "cs_depth", "cs_5_0"}, {kShaders, "vs", "vs_5_0"},
                                    {kShaders, "ps", "ps_5_0"}};
-    for (const auto& k : kernels_of(kShadersX)) jobs.push_back({kShadersX, k, "cs_5_0"});
+    for (const auto& k : kernels_of(kShadersX)) {
+        if (k == "cs_tether_max" || k == "cs_tether_span_pyramid") continue;  // (development: compiled only when explicitly enabled)
+        jobs.push_back({kShadersX, k, "cs_5_0"});
+    }
     return jobs;
 }
 bool Renderer::bake_shaders(const std::wstring& file, std::string& report) {
@@ -7891,7 +7897,7 @@ bool Renderer::create_pipelines(std::string& error) {
         error = "warp root signature"; return false;
     }
     struct { const char* entry; ComPtr<ID3D12PipelineState>* pso; } ws[] = {
-        {"cs_own_warp", &cs_own_warp_}, {"cs_own_warp_reset", &cs_own_warp_reset_}, {"cs_own_warp_lean", &cs_own_warp_lean_}, {"cs_own_warp_seek", &cs_own_warp_seek_}, {"cs_own_warp_args", &cs_own_warp_args_}, {"cs_own_warp_rest", &cs_own_warp_rest_}, {"cs_warp_claims_clear", &cs_warp_claims_clear_}, {"cs_warp_claim", &cs_warp_claim_}, {"cs_warp_beside", &cs_warp_beside_}, {"cs_warp_held", &cs_warp_held_}, {"cs_own_warp_up", &cs_own_warp_up_}, {"cs_gen_depth", &cs_gen_depth_}, {"cs_gen_unui", &cs_gen_unui_}, {"cs_obj_join_init", &cs_obj_join_init_}, {"cs_obj_join", &cs_obj_join_}, {"cs_obj_join_final", &cs_obj_join_final_}, {"cs_still", &cs_still_}, {"cs_hold_fill", &cs_hold_fill_}, {"cs_grow_init", &cs_grow_init_}, {"cs_grow_clear", &cs_grow_clear_}, {"cs_grow", &cs_grow_}, {"cs_grow_final", &cs_grow_final_}, {"cs_share_measure", &cs_share_measure_}, {"cs_share_blur", &cs_share_blur_}, {"cs_share_bins", &cs_share_bins_}, {"cs_share_final", &cs_share_final_}, {"cs_share_up", &cs_share_up_}, {"cs_share_seam", &cs_share_seam_}, {"cs_att_hist", &cs_att_hist_}, {"cs_share_resid", &cs_share_resid_}, {"cs_resid_blur", &cs_resid_blur_}, {"cs_own_up", &cs_own_up_}, {"cs_own_halo_h", &cs_own_halo_h_}, {"cs_own_halo_v", &cs_own_halo_v_}, {"cs_to_prev", &cs_to_prev_}, {"cs_fit_sums", &cs_fit_sums_}, {"cs_fit_total", &cs_fit_total_}, {"cs_tether_init", &cs_tether_init_}, {"cs_tether_step", &cs_tether_step_}, {"cs_tether_fine", &cs_tether_fine_}, {"cs_tether_final", &cs_tether_final_}, {"cs_tether_pick", &cs_tether_pick_}, {"cs_tether_reach0", &cs_tether_reach0_}, {"cs_tether_reach", &cs_tether_reach_}, {"cs_tether_need", &cs_tether_need_}, {"cs_tether_span", &cs_tether_span_}, {"cs_tether_span_pyramid", &cs_tether_span_pyramid_}, {"cs_tether_max", &cs_tether_max_}, {"cs_pp_init", &cs_pp_init_}, {"cs_pp_down", &cs_pp_down_}, {"cs_pp_up", &cs_pp_up_},
+        {"cs_own_warp", &cs_own_warp_}, {"cs_own_warp_reset", &cs_own_warp_reset_}, {"cs_own_warp_lean", &cs_own_warp_lean_}, {"cs_own_warp_seek", &cs_own_warp_seek_}, {"cs_own_warp_args", &cs_own_warp_args_}, {"cs_own_warp_rest", &cs_own_warp_rest_}, {"cs_warp_claims_clear", &cs_warp_claims_clear_}, {"cs_warp_claim", &cs_warp_claim_}, {"cs_warp_beside", &cs_warp_beside_}, {"cs_warp_held", &cs_warp_held_}, {"cs_own_warp_up", &cs_own_warp_up_}, {"cs_gen_depth", &cs_gen_depth_}, {"cs_gen_unui", &cs_gen_unui_}, {"cs_obj_join_init", &cs_obj_join_init_}, {"cs_obj_join", &cs_obj_join_}, {"cs_obj_join_final", &cs_obj_join_final_}, {"cs_still", &cs_still_}, {"cs_hold_fill", &cs_hold_fill_}, {"cs_grow_init", &cs_grow_init_}, {"cs_grow_clear", &cs_grow_clear_}, {"cs_grow", &cs_grow_}, {"cs_grow_final", &cs_grow_final_}, {"cs_share_measure", &cs_share_measure_}, {"cs_share_blur", &cs_share_blur_}, {"cs_share_bins", &cs_share_bins_}, {"cs_share_final", &cs_share_final_}, {"cs_share_up", &cs_share_up_}, {"cs_share_seam", &cs_share_seam_}, {"cs_att_hist", &cs_att_hist_}, {"cs_share_resid", &cs_share_resid_}, {"cs_resid_blur", &cs_resid_blur_}, {"cs_own_up", &cs_own_up_}, {"cs_own_halo_h", &cs_own_halo_h_}, {"cs_own_halo_v", &cs_own_halo_v_}, {"cs_to_prev", &cs_to_prev_}, {"cs_fit_sums", &cs_fit_sums_}, {"cs_fit_total", &cs_fit_total_}, {"cs_tether_init", &cs_tether_init_}, {"cs_tether_step", &cs_tether_step_}, {"cs_tether_fine", &cs_tether_fine_}, {"cs_tether_final", &cs_tether_final_}, {"cs_tether_pick", &cs_tether_pick_}, {"cs_tether_reach0", &cs_tether_reach0_}, {"cs_tether_reach", &cs_tether_reach_}, {"cs_tether_need", &cs_tether_need_}, {"cs_tether_span", &cs_tether_span_}, {"cs_pp_init", &cs_pp_init_}, {"cs_pp_down", &cs_pp_down_}, {"cs_pp_up", &cs_pp_up_},
         {"cs_copy4", &cs_copy4_},
         {"cs_sten_clear", &cs_sten_clear_}, {"cs_sten_hist", &cs_sten_hist_}, {"cs_sten_cells", &cs_sten_cells_}, {"cs_sten_flood", &cs_sten_flood_},
         {"cs_sten_apply", &cs_sten_apply_}, {"cs_sten_count", &cs_sten_count_}, {"cs_sten_grow_init", &cs_sten_grow_init_}, {"cs_sten_grow", &cs_sten_grow_}, {"cs_sten_age", &cs_sten_age_}, {"cs_sten_close", &cs_sten_close_}, {"cs_sten_comp_clear", &cs_sten_comp_clear_}, {"cs_sten_comp_count", &cs_sten_comp_count_}, {"cs_sten_comp_max", &cs_sten_comp_max_}, {"cs_sten_prune", &cs_sten_prune_}, {"cs_sten_luma", &cs_sten_luma_}, {"cs_sten_elig", &cs_sten_elig_}, {"cs_sten_fringe", &cs_sten_fringe_}, {"cs_sten_fringe_apply", &cs_sten_fringe_apply_}};
@@ -8025,6 +8031,47 @@ void Renderer::set_x_uav(UINT index, PrivateId id) {
     seam_write(id);
     d.Format = p.texture ? p.format : DXGI_FORMAT_R8G8B8A8_UNORM;
     device_->CreateUnorderedAccessView(p.texture.Get(), nullptr, &d, cpu(note_desc(index, p.texture.Get())));
+}
+
+bool Renderer::ensure_tether_span_pyramid_pipelines() {
+    if (cs_tether_max_ && cs_tether_span_pyramid_) return true;
+    if (!device_ || !root_w_) return false;
+    auto create = [&](const char* entry, ComPtr<ID3D12PipelineState>& pso) {
+        std::string error;
+        auto code = compile(entry, "cs_5_0", error, kShadersX);
+        if (!code) {
+            shader_report_ += std::string("\noptional ") + entry + ": " + error;
+            return false;
+        }
+        D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+        desc.pRootSignature = root_w_.Get();
+        desc.CS = {code->GetBufferPointer(), code->GetBufferSize()};
+        if (FAILED(device_->CreateComputePipelineState(&desc, IID_PPV_ARGS(pso.ReleaseAndGetAddressOf())))) {
+            shader_report_ += std::string("\noptional ") + entry + ": pipeline creation failed";
+            return false;
+        }
+        g_profile.name(pso.Get(), entry);
+        return true;
+    };
+    if (!create("cs_tether_max", cs_tether_max_) || !create("cs_tether_span_pyramid", cs_tether_span_pyramid_)) {
+        cs_tether_max_.Reset();
+        cs_tether_span_pyramid_.Reset();
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::set_tether_span_pyramid(bool on) {
+    if (!on) {
+        tether_span_pyramid_ = false;
+        return true;
+    }
+    if (!ensure_tether_span_pyramid_pipelines()) {
+        tether_span_pyramid_ = false;
+        return false;
+    }
+    tether_span_pyramid_ = true;
+    return true;
 }
 
 void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, UINT groups_x, UINT groups_y) {
