@@ -526,6 +526,8 @@ public:
     // camera's motion - the estimate's kept where it moves on its own, see cs_camera_fill flag 1)
     void set_camera_scenery(bool on, float gate_px = 2.0f, bool by_confidence = false) { camera_scenery_ = on; camera_scenery_gate_ = gate_px; camera_scenery_conf_ = by_confidence; }
     void set_flow_light(bool on) { flow_light_ = on; }  // (XPAR's own motion estimate with fewer refinements - see estimate_flow; off by default since 2026-11-25: dev key FlowLight=1)
+    void set_flow_pressure(bool on) { flow_pressure_ = on; }  // Temporary, deadline-pressure load shedding; normal refinements resume after headroom returns.
+    void set_intake_estimate(double ms) { intake_estimate_ms_ = std::clamp(ms, 1.0, 12.0); }  // Seed the intake scheduler before its timing history fills.
     void set_tether_by_speed(bool on) { tether_by_speed_ = on; }  // (the blocks by the picture's speed - see own_warp; dev key FieldBlocksBySpeed, =0 off)
     void set_carried_free(bool on) { carried_free_ = on; }  // (dev: carried pixels - share ~0 - not held by the warp)
     void set_outlines_held(bool on) { outlines_held_ = on; }  // (the mask's outlines and sights, 0.95: held, or warped as carried)
@@ -838,7 +840,13 @@ private:
     std::int64_t gate_tick_ = 0, gate_period_ = 0, gate_last_end_ = 0, last_refresh_qpc_ = 0;
     int gate_piece_ = 0;
     int piece_of_slot_[kRing] = {};
+    static constexpr std::uint32_t kTimingWindow = 32;
     double piece_ema_[4] = {}, warp_ema_ = 0.0;
+    double piece_samples_[4][kTimingWindow]{};
+    std::uint32_t piece_sample_count_[4]{}, piece_sample_next_[4]{};
+    double warp_samples_[kTimingWindow]{};
+    std::uint32_t warp_sample_count_ = 0, warp_sample_next_ = 0;
+    double intake_estimate_ms_ = 4.0;
     std::uint32_t gate_gaps_[5] = {}, gate_released_ = 0;
     void signal_refresh();
     void release_intake_gate();
@@ -942,7 +950,7 @@ private:
     int mem_last_frame_ = 1;
     HeldStats held_stats_;
     std::uint64_t last_warp_serial_ = ~0ull;
-    bool seek_layer_ = true, progressive_exact_ = true, flow_light_ = false, seek_rim_ = true;
+    bool seek_layer_ = true, progressive_exact_ = true, flow_light_ = false, flow_pressure_ = false, seek_rim_ = true;
     std::uint32_t tether_limit_code_ = 0;  // (set_tether_limit)
     bool tether_dither_ = true;  // (set_tether_dither - on by default since 2026-11-29)
     std::uint32_t tether_span_bits_ = 0;

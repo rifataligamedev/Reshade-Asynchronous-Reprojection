@@ -10587,8 +10587,25 @@ void Renderer::execute() {
         LARGE_INTEGER qn, qf; QueryPerformanceCounter(&qn); QueryPerformanceFrequency(&qf);
         const double f = double(qf.QuadPart);
         const std::int64_t now = qn.QuadPart, period = gate_period_;
-        const std::int64_t span = static_cast<std::int64_t>(piece_ema_[gate_piece_] * 1e-3 * f);
-        const std::int64_t warp = static_cast<std::int64_t>(warp_ema_ * 1e-3 * f), margin = static_cast<std::int64_t>(0.5e-3 * f);
+        const UINT piece = static_cast<UINT>(std::clamp(gate_piece_, 0, 3));
+        // The EMA follows normal load quickly but can understate a sudden spike. A rolling P95
+        // protects the next warp from those spikes without permanently budgeting for old outliers.
+        auto upper_ms = [&](const double* samples, std::uint32_t count, double ema, double fallback) {
+            if (!count) return ema > 0.0 ? ema : fallback;
+            std::array<double, kTimingWindow> sorted{};
+            std::copy_n(samples, count, sorted.begin());
+            std::sort(sorted.begin(), sorted.begin() + count);
+            const std::size_t rank = std::min<std::size_t>(count - 1, (std::size_t(count) * 95 + 99) / 100 - 1);
+            return std::max(sorted[rank], ema > 0.0 ? ema * 1.05 : 0.0);
+        };
+        const double piece_ms = upper_ms(piece_samples_[piece], piece_sample_count_[piece], piece_ema_[piece], intake_estimate_ms_);
+        const double warp_ms = upper_ms(warp_samples_, warp_sample_count_, warp_ema_, 1.0);
+        const double piece_jitter = piece_ema_[piece] > 0.0 ? std::max(0.0, piece_ms - piece_ema_[piece]) : 0.0;
+        const double warp_jitter = warp_ema_ > 0.0 ? std::max(0.0, warp_ms - warp_ema_) : 0.0;
+        const double margin_ms = std::clamp(0.5 + 0.5 * (piece_jitter + warp_jitter), 0.5, 1.5);
+        const std::int64_t span = static_cast<std::int64_t>(piece_ms * 1e-3 * f);
+        const std::int64_t warp = static_cast<std::int64_t>(warp_ms * 1e-3 * f);
+        const std::int64_t margin = static_cast<std::int64_t>(margin_ms * 1e-3 * f);
         std::int64_t tick = gate_tick_;
         while (tick <= now) tick += period;  // (past the tick, the warp not yet submitted: the next one is the one coming)
         const std::int64_t start = std::max(now, gate_last_end_);
@@ -11415,9 +11432,18 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
             auto a = ts[frame_index_ * 2], b = ts[frame_index_ * 2 + 1];
             const float ms = b > a ? static_cast<float>(double(b - a) * 1000.0 / double(timestamp_frequency_)) : 0.0f;
             if (intake_slot_[frame_index_] && b > a) {  // (each piece's time, for the intake between the warps)
-                double& e = piece_ema_[std::clamp(piece_of_slot_[frame_index_], 0, 3)];
+                const UINT piece = static_cast<UINT>(std::clamp(piece_of_slot_[frame_index_], 0, 3));
+                double& e = piece_ema_[piece];
                 e = e > 0 ? 0.8 * e + 0.2 * ms : ms;
-            } else if (!intake_slot_[frame_index_] && b > a) warp_ema_ = warp_ema_ > 0 ? 0.9 * warp_ema_ + 0.1 * ms : ms;
+                piece_samples_[piece][piece_sample_next_[piece]] = ms;
+                piece_sample_next_[piece] = (piece_sample_next_[piece] + 1) % kTimingWindow;
+                piece_sample_count_[piece] = std::min(kTimingWindow, piece_sample_count_[piece] + 1);
+            } else if (!intake_slot_[frame_index_] && b > a) {
+                warp_ema_ = warp_ema_ > 0 ? 0.9 * warp_ema_ + 0.1 * ms : ms;
+                warp_samples_[warp_sample_next_] = ms;
+                warp_sample_next_ = (warp_sample_next_ + 1) % kTimingWindow;
+                warp_sample_count_ = std::min(kTimingWindow, warp_sample_count_ + 1);
+            }
             if (intake_slot_[frame_index_]) {  // a new game frame taken in between refreshes
                 if (b > a && continuation_slot_[frame_index_]) {
                     intake_gpu_ms_ += ms;  // same frame, second submission
@@ -11834,7 +11860,7 @@ int Renderer::estimate_motion(DXGI_FORMAT colour, bool write_motion, const Parti
                 c.rect[1] = 0; c.flags = 0;
                 continue;
             }
-            const int count = std::getenv("FW_FLOW_REFINE") || !flow_light_ ? refine[k] : kLightRefinements[k];
+            const int count = std::getenv("FW_FLOW_REFINE") || !(flow_light_ || flow_pressure_) ? refine[k] : kLightRefinements[k];
             for (int i = 0; i < count; ++i) {
                 c.rect[1] = (i == 0 && k != int(kLevels) - 1) ? 1u : 0u;  // from the coarser level
                 step(cs_flow_lk_.Get(), static_cast<UINT>(k));

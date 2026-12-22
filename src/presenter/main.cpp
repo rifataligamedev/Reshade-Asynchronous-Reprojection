@@ -1406,6 +1406,8 @@ void render_thread() {
         int refreshes[8] = {}, matched = 0, late = 0, usual = -1;
         int late_logged = 0, matched_logged = 0, prev_r = -1;
         UINT prev_count = 0, stat_count = 0, stat_refresh = 0;
+        int pressure_windows = 0, clear_windows = 0;
+        bool flow_pressure = false;
     } auto_lead;
     struct PlannedFrame { std::int64_t submit = 0, tick = 0; };
     PlannedFrame planned[16];
@@ -2439,6 +2441,7 @@ void render_thread() {
             // arrives too close to the refresh waits until just after it.
             const std::int64_t tick = v + compose - lead;
             frame_tick = tick; frame_vblank = v;
+            renderer.set_intake_estimate(intake_ms);
             renderer.set_intake_window(tick, static_cast<std::int64_t>(vblank.period));  // (the intake between the warps - see set_intake_gate)
             const std::int64_t budget = static_cast<std::int64_t>((intake_ms + 1.0) * 1e-3 * f);
             const bool can_take_in = g_app.visible && !generation_aside() && renderer.session_open(sh.session) && !renderer.warp_only() &&
@@ -3303,13 +3306,37 @@ void render_thread() {
                                                          : std::max(auto_lead.margin_ms - 0.05, 0.5);
                 // (the usual count only from a window that mostly agrees: one of mostly late frames would hide them)
                 if (auto_lead.usual < 0 || auto_lead.refreshes[mode] * 10 >= auto_lead.matched * 9) auto_lead.usual = mode;
+                double ready_p99_ms = 0.0;
+                bool ready_p99_valid = false;
                 if (auto_lead.ready.size() >= 60) {
                     auto& v = auto_lead.ready;
                     const std::size_t k = std::min(v.size() - 1, v.size() * 99 / 100);
                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-                    auto_lead.target_ms = std::clamp(v[k] + auto_lead.margin_ms, 1.0, 8.0);
+                    ready_p99_ms = v[k];
+                    ready_p99_valid = true;
+                    auto_lead.target_ms = std::clamp(ready_p99_ms + auto_lead.margin_ms, 1.0, 8.0);
                     v.clear();
                 }
+                const double period_ms = vblank.period > 0
+                    ? double(vblank.period) * 1000.0 / double(g_qpc_frequency) : 0.0;
+                const bool pressured = auto_lead.late > 0 ||
+                    (ready_p99_valid && period_ms > 0.0 && ready_p99_ms >= std::max(2.0, period_ms * 0.65));
+                if (pressured) {
+                    auto_lead.pressure_windows = std::min(auto_lead.pressure_windows + 1, 2);
+                    auto_lead.clear_windows = 0;
+                } else {
+                    auto_lead.pressure_windows = 0;
+                    auto_lead.clear_windows = std::min(auto_lead.clear_windows + 1, 4);
+                }
+                if (!auto_lead.flow_pressure && auto_lead.pressure_windows >= 2) {
+                    auto_lead.flow_pressure = true;
+                    logf("GPU deadline pressure sustained: temporarily reducing XPAR-estimated motion refinements");
+                } else if (auto_lead.flow_pressure && auto_lead.clear_windows >= 4) {
+                    auto_lead.flow_pressure = false;
+                    logf("GPU headroom recovered: restoring full XPAR-estimated motion refinements");
+                }
+                // Do not override an explicit feature-test request to disable progressive work.
+                renderer.set_flow_pressure(auto_lead.flow_pressure && !(g_features_off & kDevProgressive));
                 auto_lead.late_logged += auto_lead.late; auto_lead.matched_logged += auto_lead.matched;
                 std::fill(std::begin(auto_lead.refreshes), std::end(auto_lead.refreshes), 0);
                 auto_lead.matched = auto_lead.late = 0;
