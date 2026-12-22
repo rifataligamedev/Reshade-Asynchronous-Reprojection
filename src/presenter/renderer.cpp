@@ -7113,11 +7113,6 @@ float tether_sparse_at(uint level, int2 p) {
     if (level == 4) return tt_max16_t.Load(int3(p, 0));
     return tt_max32_t.Load(int3(p, 0));
 }
-float tether_span_power(float need) {
-    need = min(need, 64.0);
-    if (need <= 0.0) return 0.0;
-    return need < 1.0 ? 1.0 : exp2(floor(log2(need)));
-}
 float tether_sparse_rect(int2 lo, int2 hi) {
     const uint2 extent = uint2(hi - lo + 1);
     const uint level = uint(firstbithigh(min(extent.x, extent.y)));
@@ -7142,23 +7137,23 @@ float tether_sparse_rect(int2 lo, int2 hi) {
     const int2 p = int2(id.xy);
     if (any(p >= ts)) return;
     const int2 hi = ts - 1;
-    float n = tether_span_power(tether_sparse_rect(max(p - 17, int2(0, 0)), min(p + 17, hi)));
+    float n = tether_sparse_rect(max(p - 17, int2(0, 0)), min(p + 17, hi));
     float r = 0.0;
     if (n >= 64.0) r = 64.0;
     else {
-        n = tether_span_power(tether_sparse_rect(max(p - 9, int2(0, 0)), min(p + 9, hi)));
+        n = tether_sparse_rect(max(p - 9, int2(0, 0)), min(p + 9, hi));
         if (n >= 32.0) r = 32.0;
         else {
-            n = tether_span_power(tether_sparse_rect(max(p - 5, int2(0, 0)), min(p + 5, hi)));
+            n = tether_sparse_rect(max(p - 5, int2(0, 0)), min(p + 5, hi));
             if (n >= 16.0) r = 16.0;
             else {
-                n = tether_span_power(tether_sparse_rect(max(p - 3, int2(0, 0)), min(p + 3, hi)));
+                n = tether_sparse_rect(max(p - 3, int2(0, 0)), min(p + 3, hi));
                 if (n >= 8.0) r = 8.0;
                 else {
-                    n = tether_span_power(tether_sparse_rect(max(p - 2, int2(0, 0)), min(p + 2, hi)));
+                    n = tether_sparse_rect(max(p - 2, int2(0, 0)), min(p + 2, hi));
                     if (n >= 4.0) r = 4.0;
                     else {
-                        n = tether_span_power(tether_sparse_rect(max(p - 1, int2(0, 0)), min(p + 1, hi)));
+                        n = tether_sparse_rect(max(p - 1, int2(0, 0)), min(p + 1, hi));
                         r = n >= 2.0 ? 2.0 : n > 0.0 ? 1.0 : 0.0;
                     }
                 }
