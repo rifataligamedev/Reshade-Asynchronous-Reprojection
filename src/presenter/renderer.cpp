@@ -4608,7 +4608,6 @@ groupshared float ts_max[64];
     }
     if (gi == 0 && all(int2(gid.xy) < ts)) tt_need_u[gid.xy] = ts_max[0];  // (u0: the span's own texture)
 }
-
 // The stretch limit at block p (development, dev keys TetherLimit / TetherWidth - set_tether_limit; code 0: kTetherL as always).
 // code = floor(wh2.y / 8): its low 4 bits the limit in quarters of a px a px (0: kTetherL), the next 4 the band's width cap in
 // 16 output px at 1080p (0: none). With a cap the limit grows with the tear within reach - the span (see cs_tether_need: the
