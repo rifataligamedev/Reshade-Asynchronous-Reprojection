@@ -1113,11 +1113,16 @@ void render_thread() {
     logf("renderer ready %ux%u, queue priority %s; %s", w, h, renderer.queue_priority(), renderer.shader_report().c_str());
     // Experimental exact span-search acceleration. Keep the established shader as the default until
     // the optional kernels have been measured on a range of real GPUs.
-    if (GetEnvironmentVariableW(L"FW_TETHER_SPAN_PYRAMID", nullptr, 0)) {
-        if (renderer.set_tether_span_pyramid(true))
-            logf("continuous-warp span pyramid enabled (experimental; exact-result path)");
-        else
-            logf("continuous-warp span pyramid unavailable; using the established span search");
+    {
+        wchar_t span_pyramid_env[8]{};
+        const bool enable_span_pyramid = GetEnvironmentVariableW(L"FW_TETHER_SPAN_PYRAMID", span_pyramid_env, 8) &&
+                                         span_pyramid_env[0] == L'1';
+        if (enable_span_pyramid) {
+            if (renderer.set_tether_span_pyramid(true))
+                logf("continuous-warp span pyramid enabled (experimental; exact-result path)");
+            else
+                logf("continuous-warp span pyramid unavailable; using the established span search");
+        }
     }
     // The game's ReShade effects on the picture (Settings::reshade_on_output, output_effects.hpp) - as the setting is at the start; not
     // inside the game (its own ReShade is there).
