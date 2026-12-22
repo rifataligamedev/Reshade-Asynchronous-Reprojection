@@ -7082,7 +7082,7 @@ uint tether_b() { return max(1u, groups_x & 65535u); }
 uint2 tether_blocks() { return (rect.zw + tether_b() - 1) / tether_b(); }
 RWTexture2D<float> tt_need_u : register(u0);
 // A 2D sparse max table. Level k stores the maximum of the 2^k x 2^k source window
-// whose top-left corner is the texel. The five levels are built from the per-tile, power-of-two-quantized reach map.
+// whose top-left corner is the texel. The five levels store maxima of quantized per-tile reaches.
 Texture2D<float> tt_max_src_t : register(t22);
 RWTexture2D<float> tt_max_out_u : register(u0);
 // Match the original cs_tether_span calculation per source tile. Do not replace this
