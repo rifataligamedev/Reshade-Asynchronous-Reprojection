@@ -4676,9 +4676,6 @@ groupshared float2 tf_b[kTfSide * kTfSide];
 groupshared float tf_z[kTfSide * kTfSide];  // (the nearness: no pass changes it)
 groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - see tether_pull)
 [numthreads(16, 16, 1)] void cs_tether_fine(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
-    const uint mode = uint(abs(alpha) + 0.5);
-    const bool reduced_passes = (mode & 8192u) != 0;
-    const int iterations = reduced_passes ? 3 : 5;
     const int2 hs = int2(tether_blocks());
     const int2 o = int2(gid.xy) * kTfOut - kTfHalo;
     // (alpha + 16384, set_tether_skip: a group whose 16 x 16 blocks - 2 x 2 spans' tiles - have no tear within reach writes them as
@@ -4700,10 +4697,75 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
         tf_t[i] = all(q >= 0) && all(q < hs) ? tt_tb_t.Load(int3(q, 0)) : float2(0, 0);
     }
     GroupMemoryBarrierWithGroupSync();
-    [loop] for (int it = 0; it < iterations; ++it) {
+    [unroll] for (int it = 0; it < 5; ++it) {
         // (2, then 1: from the constants, alpha = 2, not literals - folded at compile time, the limits came out rounded unlike
         // cs_tether_step's and the result differed)
-        const int step = (max(1, int(abs(alpha) + 0.5)) & 8191) >> (it == 0 ? 0 : 1);
+        const int step = (max(1, int(abs(alpha) + 0.5)) & 16383) >> (it == 0 ? 0 : 1);
+        // (only what a later pass still reads: the tile less 2 at the first pass, then 1 more each - their neighbours were all
+        // worked out by the pass before)
+        const int lo = it == 0 ? 2 : 2 + it, side = kTfSide - 2 * lo;
+        for (uint i = quiet ? uint(side * side) : gi; i < uint(side * side); i += 256u) {
+            const int2 l = lo + int2(i % uint(side), i / uint(side));
+            const int2 p = o + l;
+            const uint c = uint(l.x + l.y * kTfSide);
+            const float3 dp = float3((it & 1) ? tf_b[c] : tf_a[c], tf_z[c]);
+            float2 corr = 0;
+            float count = 0;
+            float det = 0;
+            [branch] if (((uint(floor((wh2.y + 0.5) / 8.0)) >> 8) & 15u) != 0) det = tt_half_t.Load(int3(clamp(p, int2(0, 0), hs - 1), 0)).w;
+            tp_lim = tether_limit_at(p, (int(abs(alpha) + 0.5) & 16384) != 0, det);
+            [unroll] for (int k = 0; k < 8; ++k) {
+                const int2 q = p + kRetDirs[k] * step;
+                if (any(q < 0) || any(q >= hs)) continue;
+                const int2 lq = l + kRetDirs[k] * step;
+                const uint j = uint(lq.x + lq.y * kTfSide);
+                // (one surface - see tether_pull: through the block between at step 2; at step 1 that is the block itself)
+                const int2 lm = l + kRetDirs[k] * (step >> 1);
+                const float zm = tf_z[uint(lm.x + lm.y * kTfSide)], lim_z = 6.0 * length(float2(kRetDirs[k]));
+                const bool same = abs(dp.z - zm) <= lim_z && abs(zm - tf_z[j]) <= lim_z;
+                if (tether_pull(dp, float3((it & 1) ? tf_b[j] : tf_a[j], tf_z[j]), tf_t[c], tf_t[j], same, k, step, corr)) count += 1.0;
+            }
+            const float2 r = dp.xy + (count > 0 ? corr / count : float2(0, 0));
+            if (it & 1) tf_a[c] = r; else tf_b[c] = r;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    const int2 p = int2(gid.xy) * kTfOut + int2(gt.xy);
+    if (any(p >= hs)) return;
+    const uint c = uint(int(gt.x) + kTfHalo + (int(gt.y) + kTfHalo) * kTfSide);  // (three or five passes; both are odd, so the final result is in tf_b)
+    if (quiet) {
+        const float4 d = tt_half_t.Load(int3(p, 0));
+        tt_half_u[p] = float4(d.xy - tt_tb_t.Load(int3(p, 0)), d.z, 0);
+        return;
+    }
+    tt_half_u[p] = float4(tf_b[c] - tt_tb_t.Load(int3(p, 0)), tf_z[c], 0);  // (the last pass's correction - see cs_tether_step)
+}
+[numthreads(16, 16, 1)] void cs_tether_fine_fast(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
+    const int2 hs = int2(tether_blocks());
+    const int2 o = int2(gid.xy) * kTfOut - kTfHalo;
+    // (alpha + 16384, set_tether_skip: a group whose 16 x 16 blocks - 2 x 2 spans' tiles - have no tear within reach writes them as
+    // they are; the work skipped, the barriers kept - every thread of the group alike)
+    bool quiet = false;
+    if (int(abs(alpha) + 0.5) & 16384) {
+        const int2 ts = (hs + 7) / 8;
+        quiet = true;
+        [unroll] for (int k = 0; k < 4; ++k) {
+            const int2 tl = int2(gid.xy) * 2 + int2(k & 1, k >> 1);
+            if (all(tl < ts) && tt_span_t.Load(int3(tl, 0)) >= 0.5) quiet = false;
+        }
+    }
+    for (uint i = quiet ? uint(kTfSide * kTfSide) : gi; i < uint(kTfSide * kTfSide); i += 256u) {
+        const int2 q = o + int2(i % uint(kTfSide), i / uint(kTfSide));
+        const float4 d = all(q >= 0) && all(q < hs) ? tt_half_t.Load(int3(q, 0)) : float4(0, 0, 0, 0);
+        tf_a[i] = d.xy;
+        tf_z[i] = d.z;
+        tf_t[i] = all(q >= 0) && all(q < hs) ? tt_tb_t.Load(int3(q, 0)) : float2(0, 0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (int it = 0; it < 3; ++it) {
+        // (2, then 1: from the constants, alpha = 2, not literals - folded at compile time, the limits came out rounded unlike
+        // cs_tether_step's and the result differed)
+        const int step = (max(1, int(abs(alpha) + 0.5)) & 16383) >> (it == 0 ? 0 : 1);
         // (only what a later pass still reads: the tile less 2 at the first pass, then 1 more each - their neighbours were all
         // worked out by the pass before)
         const int lo = it == 0 ? 2 : 2 + it, side = kTfSide - 2 * lo;
