@@ -3512,9 +3512,9 @@ void render_thread() {
                 if (pt.warps) {
                     const double k = 1.0 / pt.warps;
                     const double field_k = pt.field_warps ? 1.0 / pt.field_warps : 0.0;
-                    logf("refresh warp GPU by pass (ms, %u refreshes): claims %.2f, field analysis %.2f, plain pixels (2x2) %.2f, the rest / full warp %.2f",
+                    logf("refresh warp GPU by pass (ms, %u refreshes): claims %.2f, field analysis %.2f, tether solve %.2f, plain pixels (2x2) %.2f, the rest / full warp %.2f",
                          pt.warps, pt.ms[Renderer::kPassWarpClaim] * k, pt.ms[Renderer::kPassWarpFieldEnd] * field_k,
-                         pt.ms[Renderer::kPassWarpLean] * k, pt.ms[Renderer::kPassWarpRest] * k);
+                         pt.ms[Renderer::kPassWarpSolveEnd] * field_k, pt.ms[Renderer::kPassWarpLean] * k, pt.ms[Renderer::kPassWarpRest] * k);
                 }
                 const auto subs = renderer.take_submissions();
                 const std::uint32_t quiet = renderer.take_quiet_skips();

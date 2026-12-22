@@ -4665,9 +4665,9 @@ float tether_limit_at(int2 p, bool have_span, float detail) {
     const float2 solved = dp.xy + (count > 0 ? corr / count : float2(0, 0));
     tt_half_u[p] = float4(alpha < 0 ? solved - tt_tb_t.Load(int3(p, 0)) : solved, dp.z, dp.w);  // (w: the block's detail - see cs_tether_init)
 }
-// The solver's fine end - step 2 once, then step 1 four times, the default (set_tether_iterations) - in one dispatch: a 16 x 16
-// group's blocks and 6 around them (2 + 4 x 1, as far as five passes reach) in groupshared, the five passes between barriers.
-// The same pairs, the same arithmetic, the same order: the same result as five cs_tether_step passes, without four dispatches
+// The solver's fine end - normally step 2 once, then step 1 four times; the opt-in Pascal experiment stops after two step-1
+// passes. One dispatch works on a 16 x 16 group's blocks and the surrounding halo in groupshared memory.
+// The default five-pass path uses the same pairs, arithmetic and order as five cs_tether_step passes, without four dispatches
 // and the round trips through memory between them. Blocks by the tile's edge go wrong pass by pass - their neighbours outside
 // it are missing - but none of them reaches the 16 x 16 the group writes.
 static const int kTfOut = 16, kTfHalo = 6, kTfSide = kTfOut + 2 * kTfHalo;
@@ -4732,13 +4732,83 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
     }
     const int2 p = int2(gid.xy) * kTfOut + int2(gt.xy);
     if (any(p >= hs)) return;
-    const uint c = uint(int(gt.x) + kTfHalo + (int(gt.y) + kTfHalo) * kTfSide);  // (five passes: a > b > a > b > a > b)
+    const uint c = uint(int(gt.x) + kTfHalo + (int(gt.y) + kTfHalo) * kTfSide);  // (three or five passes; both are odd, so the final result is in tf_b)
     if (quiet) {
         const float4 d = tt_half_t.Load(int3(p, 0));
         tt_half_u[p] = float4(d.xy - tt_tb_t.Load(int3(p, 0)), d.z, 0);
         return;
     }
     tt_half_u[p] = float4(tf_b[c] - tt_tb_t.Load(int3(p, 0)), tf_z[c], 0);  // (the last pass's correction - see cs_tether_step)
+}
+static const int kTfFastOut = 16, kTfFastHalo = 4, kTfFastSide = kTfFastOut + 2 * kTfFastHalo;
+groupshared float2 tff_a[kTfFastSide * kTfFastSide];
+groupshared float2 tff_b[kTfFastSide * kTfFastSide];
+groupshared float tff_z[kTfFastSide * kTfFastSide];
+groupshared float2 tff_t[kTfFastSide * kTfFastSide];
+[numthreads(16, 16, 1)] void cs_tether_fine_fast(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
+    const int2 hs = int2(tether_blocks());
+    const int2 o = int2(gid.xy) * kTfFastOut - kTfFastHalo;
+    // (alpha + 16384, set_tether_skip: a group whose 16 x 16 blocks - 2 x 2 spans' tiles - have no tear within reach writes them as
+    // they are; the work skipped, the barriers kept - every thread of the group alike)
+    bool quiet = false;
+    if (int(abs(alpha) + 0.5) & 16384) {
+        const int2 ts = (hs + 7) / 8;
+        quiet = true;
+        [unroll] for (int k = 0; k < 4; ++k) {
+            const int2 tl = int2(gid.xy) * 2 + int2(k & 1, k >> 1);
+            if (all(tl < ts) && tt_span_t.Load(int3(tl, 0)) >= 0.5) quiet = false;
+        }
+    }
+    for (uint i = quiet ? uint(kTfFastSide * kTfFastSide) : gi; i < uint(kTfFastSide * kTfFastSide); i += 256u) {
+        const int2 q = o + int2(i % uint(kTfFastSide), i / uint(kTfFastSide));
+        const float4 d = all(q >= 0) && all(q < hs) ? tt_half_t.Load(int3(q, 0)) : float4(0, 0, 0, 0);
+        tff_a[i] = d.xy;
+        tff_z[i] = d.z;
+        tff_t[i] = all(q >= 0) && all(q < hs) ? tt_tb_t.Load(int3(q, 0)) : float2(0, 0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (int it = 0; it < 3; ++it) {
+        // (2, then 1: from the constants, alpha = 2, not literals - folded at compile time, the limits came out rounded unlike
+        // cs_tether_step's and the result differed)
+        const int step = (max(1, int(abs(alpha) + 0.5)) & 16383) >> (it == 0 ? 0 : 1);
+        // (only what a later pass still reads: the tile less 2 at the first pass, then 1 more each - their neighbours were all
+        // worked out by the pass before)
+        const int lo = it == 0 ? 2 : 2 + it, side = kTfFastSide - 2 * lo;
+        for (uint i = quiet ? uint(side * side) : gi; i < uint(side * side); i += 256u) {
+            const int2 l = lo + int2(i % uint(side), i / uint(side));
+            const int2 p = o + l;
+            const uint c = uint(l.x + l.y * kTfFastSide);
+            const float3 dp = float3((it & 1) ? tff_b[c] : tff_a[c], tff_z[c]);
+            float2 corr = 0;
+            float count = 0;
+            float det = 0;
+            [branch] if (((uint(floor((wh2.y + 0.5) / 8.0)) >> 8) & 15u) != 0) det = tt_half_t.Load(int3(clamp(p, int2(0, 0), hs - 1), 0)).w;
+            tp_lim = tether_limit_at(p, (int(abs(alpha) + 0.5) & 16384) != 0, det);
+            [unroll] for (int k = 0; k < 8; ++k) {
+                const int2 q = p + kRetDirs[k] * step;
+                if (any(q < 0) || any(q >= hs)) continue;
+                const int2 lq = l + kRetDirs[k] * step;
+                const uint j = uint(lq.x + lq.y * kTfFastSide);
+                // (one surface - see tether_pull: through the block between at step 2; at step 1 that is the block itself)
+                const int2 lm = l + kRetDirs[k] * (step >> 1);
+                const float zm = tff_z[uint(lm.x + lm.y * kTfFastSide)], lim_z = 6.0 * length(float2(kRetDirs[k]));
+                const bool same = abs(dp.z - zm) <= lim_z && abs(zm - tff_z[j]) <= lim_z;
+                if (tether_pull(dp, float3((it & 1) ? tff_b[j] : tff_a[j], tff_z[j]), tff_t[c], tff_t[j], same, k, step, corr)) count += 1.0;
+            }
+            const float2 r = dp.xy + (count > 0 ? corr / count : float2(0, 0));
+            if (it & 1) tff_a[c] = r; else tff_b[c] = r;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    const int2 p = int2(gid.xy) * kTfFastOut + int2(gt.xy);
+    if (any(p >= hs)) return;
+    const uint c = uint(int(gt.x) + kTfFastHalo + (int(gt.y) + kTfFastHalo) * kTfFastSide);  // (three passes: a > b > a > b)
+    if (quiet) {
+        const float4 d = tt_half_t.Load(int3(p, 0));
+        tt_half_u[p] = float4(d.xy - tt_tb_t.Load(int3(p, 0)), d.z, 0);
+        return;
+    }
+    tt_half_u[p] = float4(tff_b[c] - tt_tb_t.Load(int3(p, 0)), tff_z[c], 0);  // (the last pass's correction - see cs_tether_step)
 }
 // Each rendered pixel: its own displacement plus the correction of the four blocks around it, bilinear, each weighted by how
 // close its nearness is to the pixel's (halved every 2 steps, ~4%): a gun's edge pixel takes the gun's blocks' correction -
@@ -7943,6 +8013,18 @@ bool Renderer::create_pipelines(std::string& error) {
         if (FAILED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(x.pso->ReleaseAndGetAddressOf())))) { error = std::string(x.entry) + " pso"; return false; }
         g_profile.name(x.pso->Get(), x.entry);
     }
+    // Optional three-pass solver: failure to compile it must not prevent the normal renderer from starting.
+    {
+        std::string optional_error;
+        auto code = compile("cs_tether_fine_fast", "cs_5_0", optional_error, kShadersX);
+        if (code) {
+            D3D12_COMPUTE_PIPELINE_STATE_DESC xd{};
+            xd.pRootSignature = root_w_.Get();
+            xd.CS = {code->GetBufferPointer(), code->GetBufferSize()};
+            if (SUCCEEDED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(&cs_tether_fine_fast_))))
+                g_profile.name(cs_tether_fine_fast_.Get(), "cs_tether_fine_fast");
+        }
+    }
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2 * 16; bd.Height = 1;
     bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -10212,6 +10294,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
             stamp(kPassWarpFieldEnd);
+            stamp(kPassWarpSolveStart);  // include the adaptive far-step passes in the solver timing
             set_x_srv(kWSrv(kWTetherAB) + 22, kPTetherS);
             set_x_srv(kWSrv(kWTetherBA) + 22, kPTetherS);
             // (the far steps of the shipped passes where a tear needs them, the near ones of the 8 x 2, 4 x 3 schedule elsewhere)
@@ -10239,8 +10322,13 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         if (fused) {
             transition(private_[in_a ? kPTetherA : kPTetherB], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(private_[in_a ? kPTetherB : kPTetherA], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // Experimental Pascal path: three fine passes instead of the usual five.
+            // It is used only when requested and its optional pipeline compiled successfully.
+            static const bool tether_fine_requested = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
+            const bool tether_fine_fast = tether_fine_requested && cs_tether_fine_fast_.Get() != nullptr;
             tc.alpha = 2.0f + quiet;
-            w_dispatch(cs_tether_fine_.Get(), &tc, wc, in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
+            w_dispatch(tether_fine_fast ? cs_tether_fine_fast_.Get() : cs_tether_fine_.Get(), &tc, wc,
+                       in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
             in_a = !in_a;
         } else if (passes_all == 0) {  // (development, FW_TETHER_IT with no passes at all: one at step 1, for the corrections the claims read)
             tc.alpha = -1.0f;
@@ -10263,6 +10351,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             w_dispatch(cs_tether_final_.Get(), &c, wc, kWTetherFinal, (c.rect[2] + 7) / 8, (c.rect[3] + 7) / 8);
             transition(private_[kPTetherF], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
+        stamp(kPassWarpSolveEnd);
         tether_field = kPTetherF;
         set_x_srv(t + 19, tether_field);
         // (set_tether_dither: the span tiles for the warp's test - see ow_tether_quiet; only where the passes skipped the untorn)
