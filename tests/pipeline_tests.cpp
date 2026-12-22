@@ -811,6 +811,10 @@ int main(int argc, char** argv) {
             renderer.set_tether_span_pyramid(false);
             show(weapon_src, yaw);
             const std::vector<std::uint16_t> original = px;
+            std::vector<std::uint16_t> original_span;
+            std::uint32_t original_span_w = 0, original_span_h = 0;
+            const bool original_span_read = renderer.read_back(52, original_span, original_span_w, original_span_h);
+            EXPECT(original_span_read, "original tether span texture is readable");
             const bool pyramid_ready = renderer.set_tether_span_pyramid(true);
             EXPECT(pyramid_ready, "optional tether-span shaders compile and create their D3D12 pipelines");
             if (pyramid_ready) {
@@ -819,6 +823,16 @@ int main(int argc, char** argv) {
                 for (std::size_t i = 0; i < std::min(original.size(), px.size()); ++i) different += original[i] != px[i];
                 EXPECT(original.size() == px.size() && different == 0,
                        "span pyramid output is bit-identical to the original (%zu differing half values)", different);
+                std::vector<std::uint16_t> pyramid_span;
+                std::uint32_t pyramid_span_w = 0, pyramid_span_h = 0;
+                const bool pyramid_span_read = renderer.read_back(52, pyramid_span, pyramid_span_w, pyramid_span_h);
+                std::size_t span_different = 0;
+                if (original_span.size() == pyramid_span.size())
+                    for (std::size_t i = 0; i < original_span.size(); ++i) span_different += original_span[i] != pyramid_span[i];
+                EXPECT(pyramid_span_read && original_span_read &&
+                       original_span_w == pyramid_span_w && original_span_h == pyramid_span_h &&
+                       original_span.size() == pyramid_span.size() && span_different == 0,
+                       "span pyramid field is bit-identical (%zu differing half values)", span_different);
             }
             renderer.set_tether_span_pyramid(false);
             own_engine = false;
