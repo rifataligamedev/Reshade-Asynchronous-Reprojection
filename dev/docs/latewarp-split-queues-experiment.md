@@ -1,39 +1,19 @@
-# NGX Latewarp split-queue experiment
+# NGX Latewarp split-queue investigation
 
-## Purpose
+## Finding
 
-Test whether NGX Latewarp benefits from the same split-queue intake scheduling already used by XPAR's own warp engine.
+There is a credible performance opportunity: in the normal paced NGX Latewarp path, game-frame intake and the refresh warp are submitted to the same direct queue. A long intake can therefore sit ahead of the next warp. XPAR already has a separate intake queue and deadline-aware gate for placing intake work between warps, but the current main-loop policy enables that split path only for XPAR's own warp engine.
 
-In the normal NGX path, paced game-frame intake and the refresh warp are submitted to the same direct queue. A long intake can therefore sit ahead of the next warp. The split path records intake on the separate intake queue and uses the existing intake gate to place that work between refresh warps.
+## Why this is not a safe one-line switch
 
-## Opt-in
+Latewarp consumes the source colour, HUD-less/UI layers, depth, and motion vectors. The split-queue renderer keeps some of those textures in a stable shown set while intake writes the back set. However, kPMotion is deliberately not part of the shown set: XPAR's own intake and warp pipeline accesses it as a current-frame working texture. Simply adding it to the shown set would change the meaning of many existing private_[kPMotion] accesses and risks breaking the existing own-warp path. Leaving it out risks Latewarp reading motion vectors while a later intake overwrites them.
 
-Set the environment variable:
+A correct NGX split path therefore needs a dedicated, lifetime-safe motion-vector snapshot (or a carefully scoped refactor of all current-frame motion accesses), plus verification that the NGX feature's input resources remain valid across the queue handoff. The other source textures and the existing release fence are not sufficient on their own.
 
-```text
-FW_SPLIT_LATEWARP=1
-```
+## Decision
 
-The default remains unchanged. The option only affects paced operation when NGX Latewarp is available. It does not disable NGX or change the selected warp engine.
+No runtime code change is enabled by this investigation. The attempted opt-in prototype was withdrawn rather than leave a path with an unresolved resource-lifetime hazard. NGX remains unchanged, and the existing split-queue behaviour for XPAR's own warp remains untouched.
 
-## Resource-lifetime changes
+## Validation still needed
 
-- Latewarp now reads the completed shown set while the intake queue writes the back set.
-- The motion-vector texture (`kPMotion`) is double-buffered with the other Latewarp source textures.
-- The Latewarp output remains private to the refresh queue.
-- The existing shown-set release fence prevents the intake queue from overwriting a source set while a refresh warp may still read it.
-- The existing intake gate schedules intake pieces around measured warp deadlines.
-
-## What must be validated
-
-This is an experimental path, not a default-on optimization. It has not yet been compiled with MSVC, exercised with the NGX SDK, or tested on an NGX-supported GPU.
-
-A valid comparison should use the same game scene, resolution, refresh rate, and settings with the option off and on. Compare:
-- missed/replaced presents and displayed-frame pacing;
-- warp GPU duration and its P95/P99;
-- intake GPU duration and intake-gate gap distribution;
-- source-frame age at display;
-- correctness of HUD, depth, motion-vector, and no-warp-mask inputs;
-- device removal, resize, HDR transitions, and game focus changes.
-
-Keep the option off if the NGX SDK reports failures, the output differs unexpectedly, or the warp's P99 duration worsens. Do not merge or enable by default until those checks pass.
+Before implementing this safely, add a dedicated double-buffered Latewarp motion resource, copy the completed motion field into it as part of intake completion, and make Latewarp read that stable resource. Then compile with MSVC and the NGX SDK and test HUD/depth/motion correctness, queue fences, resize/HDR transitions, device removal, and frame pacing on an NGX-supported GPU. Compare missed presents and P95/P99 warp GPU duration with the same scene and settings.
