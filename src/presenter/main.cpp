@@ -1408,6 +1408,7 @@ void render_thread() {
         UINT prev_count = 0, stat_count = 0, stat_refresh = 0;
         int pressure_windows = 0, clear_windows = 0;
         bool flow_pressure = false;
+        std::int64_t last_stats_qpc = 0;
     } auto_lead;
     struct PlannedFrame { std::int64_t submit = 0, tick = 0; };
     PlannedFrame planned[16];
@@ -2507,6 +2508,18 @@ void render_thread() {
             }
         } else {
             last_target_vblank = 0;
+            if (auto_lead.flow_pressure)
+                logf("GPU deadline adaptation cleared: display pacing is unavailable");
+            auto_lead.flow_pressure = false;
+            auto_lead.pressure_windows = auto_lead.clear_windows = 0;
+            auto_lead.ready.clear();
+            auto_lead.matched = auto_lead.late = 0;
+            auto_lead.late_logged = auto_lead.matched_logged = 0;
+            std::fill(std::begin(auto_lead.refreshes), std::end(auto_lead.refreshes), 0);
+            auto_lead.prev_count = auto_lead.stat_count = auto_lead.stat_refresh = 0;
+            auto_lead.prev_r = -1;
+            auto_lead.last_stats_qpc = 0;
+            renderer.set_flow_pressure(false);
         }
         wake_qpc = qpc_now();
         if (renderer.intake_pending() && renderer.show_intake()) commit_incoming();
@@ -3268,6 +3281,7 @@ void render_thread() {
             }
             // Presents replaced before they were shown (more presents than refreshes showing them between two
             // statistics): with the newest frame shown at each refresh, a frame that missed its refresh.
+            if (ps.hr == S_OK && ps.present_count) auto_lead.last_stats_qpc = qpc_now();
             if (ps.hr == S_OK && ps.present_count && ps.present_count != auto_lead.stat_count) {
                 if (auto_lead.stat_count && ps.present_count > auto_lead.stat_count && ps.present_refresh > auto_lead.stat_refresh) {
                     const UINT presents = ps.present_count - auto_lead.stat_count, refreshes = ps.present_refresh - auto_lead.stat_refresh;
@@ -3317,10 +3331,12 @@ void render_thread() {
                     auto_lead.target_ms = std::clamp(ready_p99_ms + auto_lead.margin_ms, 1.0, 8.0);
                     v.clear();
                 }
-                const double period_ms = vblank.period > 0
-                    ? double(vblank.period) * 1000.0 / double(g_qpc_frequency) : 0.0;
-                const bool pressured = auto_lead.late > 0 ||
-                    (ready_p99_valid && period_ms > 0.0 && ready_p99_ms >= std::max(2.0, period_ms * 0.65));
+                // Only shed motion-estimation work when measured GPU completion is consuming the actual
+                // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
+                // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
+                const double pressure_reserve_ms = std::min(std::clamp(auto_lead.margin_ms * 0.5, 0.5, 1.5), lead_ms * 0.5);
+                const bool pressured = ready_p99_valid && paced && lead_ms > 0.0 &&
+                    ready_p99_ms >= lead_ms - pressure_reserve_ms;
                 if (pressured) {
                     auto_lead.pressure_windows = std::min(auto_lead.pressure_windows + 1, 2);
                     auto_lead.clear_windows = 0;
@@ -3341,6 +3357,19 @@ void render_thread() {
                 std::fill(std::begin(auto_lead.refreshes), std::end(auto_lead.refreshes), 0);
                 auto_lead.matched = auto_lead.late = 0;
             }
+        }
+        if (paced && auto_lead.last_stats_qpc && qpc_now() - auto_lead.last_stats_qpc > g_qpc_frequency / 2) {
+            if (auto_lead.flow_pressure)
+                logf("GPU deadline adaptation cleared: present statistics stopped updating");
+            auto_lead.flow_pressure = false;
+            auto_lead.pressure_windows = auto_lead.clear_windows = 0;
+            auto_lead.ready.clear();
+            auto_lead.matched = auto_lead.late = 0;
+            std::fill(std::begin(auto_lead.refreshes), std::end(auto_lead.refreshes), 0);
+            auto_lead.prev_count = auto_lead.stat_count = auto_lead.stat_refresh = 0;
+            auto_lead.prev_r = -1;
+            auto_lead.last_stats_qpc = 0;
+            renderer.set_flow_pressure(false);
         }
         log_present_call_max = std::max(log_present_call_max, double(renderer.last_present_call_ms()));
 

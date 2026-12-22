@@ -10588,14 +10588,15 @@ void Renderer::execute() {
         const double f = double(qf.QuadPart);
         const std::int64_t now = qn.QuadPart, period = gate_period_;
         const UINT piece = static_cast<UINT>(std::clamp(gate_piece_, 0, 3));
-        // The EMA follows normal load quickly but can understate a sudden spike. A rolling P95
-        // protects the next warp from those spikes without permanently budgeting for old outliers.
+        // The EMA follows normal load quickly but can understate a sudden spike. A rolling P99
+        // includes the highest sample in this 32-sample window: one expensive piece can consume a
+        // whole refresh gap, so dropping that single observation (as P95 does here) is unsafe.
         auto upper_ms = [&](const double* samples, std::uint32_t count, double ema, double fallback) {
             if (!count) return ema > 0.0 ? ema : fallback;
             std::array<double, kTimingWindow> sorted{};
             std::copy_n(samples, count, sorted.begin());
             std::sort(sorted.begin(), sorted.begin() + count);
-            const std::size_t rank = std::min<std::size_t>(count - 1, (std::size_t(count) * 95 + 99) / 100 - 1);
+            const std::size_t rank = std::min<std::size_t>(count - 1, (std::size_t(count) * 99 + 99) / 100 - 1);
             return std::max(sorted[rank], ema > 0.0 ? ema * 1.05 : 0.0);
         };
         const double piece_ms = upper_ms(piece_samples_[piece], piece_sample_count_[piece], piece_ema_[piece], intake_estimate_ms_);
@@ -10778,6 +10779,17 @@ void Renderer::swap_shown(bool rotate) {
     }
 }
 
+void Renderer::reset_timing_history() {
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        piece_ema_[i] = 0.0;
+        std::fill_n(piece_samples_[i], kTimingWindow, 0.0);
+        piece_sample_count_[i] = piece_sample_next_[i] = 0;
+    }
+    warp_ema_ = 0.0;
+    std::fill_n(warp_samples_, kTimingWindow, 0.0);
+    warp_sample_count_ = warp_sample_next_ = 0;
+}
+
 bool Renderer::set_intake_queue(ID3D12CommandQueue* queue) {
     if (!lists_[1] || !wait_idle()) return false;
     if (queue) {
@@ -10786,9 +10798,11 @@ bool Renderer::set_intake_queue(ID3D12CommandQueue* queue) {
         ComPtr<ID3D12Device> owner;
         if (FAILED(queue->GetDevice(IID_PPV_ARGS(&owner))) || owner.Get() != device_.Get()) return false;
     }
+    const bool queue_changed = outside_iqueue_.Get() != queue;
     outside_iqueue_ = queue;
     UINT64 f = 0;
     timestamp_frequencies_[1] = intake_queue() && SUCCEEDED(intake_queue()->GetTimestampFrequency(&f)) && f ? f : timestamp_frequency_;
+    if (queue_changed) reset_timing_history();
     return true;
 }
 
@@ -10814,6 +10828,7 @@ bool Renderer::set_split(bool on) {
     info_p_ = info_f_ = info_prev_ = info_b_ = SetInfo{}; warp_read_back_ = false;
     mem_last_ = shown_.mem = mem_pending_ = -1;
     split_ = on;
+    reset_timing_history();  // queue contention and priorities differ between split and single-queue operation
     for (auto* a : {seam_warp_reads_, seam_intake_front_, seam_intake_warpmade_, seam_stale_, seam_warp_stale_, seam_desc_w_}) std::fill(a, a + kPCount, 0u);
     std::fill(std::begin(seam_written_), std::end(seam_written_), std::uint8_t(0));
     return true;

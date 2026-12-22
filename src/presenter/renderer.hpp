@@ -847,6 +847,7 @@ private:
     double warp_samples_[kTimingWindow]{};
     std::uint32_t warp_sample_count_ = 0, warp_sample_next_ = 0;
     double intake_estimate_ms_ = 4.0;
+    void reset_timing_history();
     std::uint32_t gate_gaps_[5] = {}, gate_released_ = 0;
     void signal_refresh();
     void release_intake_gate();
