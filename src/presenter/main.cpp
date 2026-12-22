@@ -1419,6 +1419,11 @@ void render_thread() {
         std::int64_t last_stats_qpc = 0, last_stats_sync_qpc = 0;
         UINT last_stats_present_count = 0, last_stats_sync_refresh = 0;
     } auto_lead;
+    // Keep the faster controller opt-in until it has been measured on real Windows/GPU workloads.
+    const bool adaptive_present_lead_experiment = [] {
+        wchar_t value[8]{};
+        return GetEnvironmentVariableW(L"FW_ADAPTIVE_PRESENT_LEAD", value, 8) && value[0] == L'1';
+    }();
     struct PlannedFrame { std::int64_t submit = 0, tick = 0; };
     PlannedFrame planned[16];
     int planned_at = 0;
@@ -2412,7 +2417,7 @@ void render_thread() {
         // per refresh (a new target is always a later vblank than the previous one).
         if (settings.present_lead_auto && vblank.valid()) {
             const double d = auto_lead.target_ms - auto_lead.lead_ms;
-            auto_lead.lead_ms += std::clamp(d, -0.01, 0.08);  // per refresh: at most 1.2 ms/s down, 9.6 ms/s up
+            auto_lead.lead_ms += std::clamp(d, -0.01, adaptive_present_lead_experiment ? 0.08 : 0.03);  // faster upward response is opt-in
         }
         const double lead_ms = settings.present_lead_auto ? auto_lead.lead_ms : double(settings.present_lead_ms);
         const bool paced = lead_ms > 0 && vblank.valid();
@@ -3327,8 +3332,9 @@ void render_thread() {
                     }
                 }
             }
-            // Evaluate twice as often to react sooner to sustained timing changes, not individual frames.
-            if (auto_lead.matched >= 60) {
+            // The faster response experiment halves the measurement window; the established controller remains the default.
+            const int matched_window = adaptive_present_lead_experiment ? 60 : 120;
+            if (auto_lead.matched >= matched_window) {
                 int mode = 0;
                 for (int k = 1; k < 8; ++k) if (auto_lead.refreshes[k] > auto_lead.refreshes[mode]) mode = k;
                 if (auto_lead.usual >= 0)
@@ -3336,24 +3342,24 @@ void render_thread() {
                                                          : std::max(auto_lead.margin_ms - 0.05, 0.5);
                 // (the usual count only from a window that mostly agrees: one of mostly late frames would hide them)
                 if (auto_lead.usual < 0 || auto_lead.refreshes[mode] * 10 >= auto_lead.matched * 9) auto_lead.usual = mode;
-                double ready_p95_ms = 0.0;
-                bool ready_p95_valid = false;
+                double ready_percentile_ms = 0.0;
+                bool ready_percentile_valid = false;
                 if (auto_lead.ready.size() >= 60) {
                     auto& v = auto_lead.ready;
-                    // With half-sized windows, p95 is less sensitive to one worst-case timing sample than p99.
-                    const std::size_t k = std::min(v.size() - 1, v.size() * 95 / 100);
+                    const std::size_t percentile = adaptive_present_lead_experiment ? 95 : 99;
+                    const std::size_t k = std::min(v.size() - 1, v.size() * percentile / 100);
                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-                    ready_p95_ms = v[k];
-                    ready_p95_valid = true;
-                    auto_lead.target_ms = std::clamp(ready_p95_ms + auto_lead.margin_ms, 1.0, 8.0);
+                    ready_percentile_ms = v[k];
+                    ready_percentile_valid = true;
+                    auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
                     v.clear();
                 }
                 // Only shed motion-estimation work when measured GPU completion is consuming the actual
                 // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
                 // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
                 const double pressure_reserve_ms = std::min(std::clamp(auto_lead.margin_ms * 0.5, 0.5, 1.5), lead_ms * 0.5);
-                const bool pressured = ready_p95_valid && paced && lead_ms > 0.0 &&
-                    ready_p95_ms >= lead_ms - pressure_reserve_ms;
+                const bool pressured = ready_percentile_valid && paced && lead_ms > 0.0 &&
+                    ready_percentile_ms >= lead_ms - pressure_reserve_ms;
                 if (pressured) {
                     auto_lead.pressure_windows = std::min(auto_lead.pressure_windows + 1, 2);
                     auto_lead.clear_windows = 0;
