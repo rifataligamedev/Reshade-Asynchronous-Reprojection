@@ -8008,6 +8008,18 @@ bool Renderer::create_pipelines(std::string& error) {
         if (FAILED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(x.pso->ReleaseAndGetAddressOf())))) { error = std::string(x.entry) + " pso"; return false; }
         g_profile.name(x.pso->Get(), x.entry);
     }
+    // Optional three-pass solver: failure to compile it must not prevent the normal renderer from starting.
+    {
+        std::string optional_error;
+        auto code = compile("cs_tether_fine_fast", "cs_5_0", optional_error, kShadersX);
+        if (code) {
+            D3D12_COMPUTE_PIPELINE_STATE_DESC xd{};
+            xd.pRootSignature = root_w_.Get();
+            xd.CS = {code->GetBufferPointer(), code->GetBufferSize()};
+            if (SUCCEEDED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(&cs_tether_fine_fast_))))
+                g_profile.name(cs_tether_fine_fast_.Get(), "cs_tether_fine_fast");
+        }
+    }
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2 * 16; bd.Height = 1;
     bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -10306,10 +10318,12 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             transition(private_[in_a ? kPTetherA : kPTetherB], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(private_[in_a ? kPTetherB : kPTetherA], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             // Experimental Pascal path: three fine passes instead of the usual five.
-            // FW_TETHER_FINE_PASSES=3 enables it; the default path remains unchanged.
-            static const bool tether_fine_fast = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
-            tc.alpha = 2.0f + quiet + (tether_fine_fast ? 8192.0f : 0.0f);
-            w_dispatch(cs_tether_fine_.Get(), &tc, wc, in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
+            // It is used only when requested and its optional pipeline compiled successfully.
+            static const bool tether_fine_requested = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
+            const bool tether_fine_fast = tether_fine_requested && cs_tether_fine_fast_.Get() != nullptr;
+            tc.alpha = 2.0f + quiet;
+            w_dispatch(tether_fine_fast ? cs_tether_fine_fast_.Get() : cs_tether_fine_.Get(), &tc, wc,
+                       in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
             in_a = !in_a;
         } else if (passes_all == 0) {  // (development, FW_TETHER_IT with no passes at all: one at step 1, for the corrections the claims read)
             tc.alpha = -1.0f;
