@@ -10780,6 +10780,11 @@ void Renderer::swap_shown(bool rotate) {
 }
 
 void Renderer::reset_timing_history() {
+    if (++timing_epoch_ == 0) {
+        timing_epoch_ = 1;
+        std::fill(std::begin(timing_slot_epoch_), std::end(timing_slot_epoch_), 0u);
+    }
+    timing_.valid = false;
     for (std::uint32_t i = 0; i < 4; ++i) {
         piece_ema_[i] = 0.0;
         std::fill_n(piece_samples_[i], kTimingWindow, 0.0);
@@ -11441,23 +11446,26 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
     skipped_slot_[frame_index_] = false;
     if (skipped) ++usage_.skipped;
     if (readback_ && frame_values_[frame_index_] && !skipped) {
+        const bool timing_epoch_matches = timing_slot_epoch_[frame_index_] == timing_epoch_;
         std::uint64_t* ts = nullptr;
         D3D12_RANGE range{frame_index_ * 16, frame_index_ * 16 + 16};
         if (SUCCEEDED(readback_->Map(0, &range, reinterpret_cast<void**>(&ts)))) {
             auto a = ts[frame_index_ * 2], b = ts[frame_index_ * 2 + 1];
             const float ms = b > a ? static_cast<float>(double(b - a) * 1000.0 / double(timestamp_frequency_)) : 0.0f;
-            if (intake_slot_[frame_index_] && b > a) {  // (each piece's time, for the intake between the warps)
-                const UINT piece = static_cast<UINT>(std::clamp(piece_of_slot_[frame_index_], 0, 3));
-                double& e = piece_ema_[piece];
-                e = e > 0 ? 0.8 * e + 0.2 * ms : ms;
-                piece_samples_[piece][piece_sample_next_[piece]] = ms;
-                piece_sample_next_[piece] = (piece_sample_next_[piece] + 1) % kTimingWindow;
-                piece_sample_count_[piece] = std::min(kTimingWindow, piece_sample_count_[piece] + 1);
-            } else if (!intake_slot_[frame_index_] && b > a) {
-                warp_ema_ = warp_ema_ > 0 ? 0.9 * warp_ema_ + 0.1 * ms : ms;
-                warp_samples_[warp_sample_next_] = ms;
-                warp_sample_next_ = (warp_sample_next_ + 1) % kTimingWindow;
-                warp_sample_count_ = std::min(kTimingWindow, warp_sample_count_ + 1);
+            if (timing_epoch_matches) {
+                if (intake_slot_[frame_index_] && b > a) {  // (each piece's time, for the intake between the warps)
+                    const UINT piece = static_cast<UINT>(std::clamp(piece_of_slot_[frame_index_], 0, 3));
+                    double& e = piece_ema_[piece];
+                    e = e > 0 ? 0.8 * e + 0.2 * ms : ms;
+                    piece_samples_[piece][piece_sample_next_[piece]] = ms;
+                    piece_sample_next_[piece] = (piece_sample_next_[piece] + 1) % kTimingWindow;
+                    piece_sample_count_[piece] = std::min(kTimingWindow, piece_sample_count_[piece] + 1);
+                } else if (!intake_slot_[frame_index_] && b > a) {
+                    warp_ema_ = warp_ema_ > 0 ? 0.9 * warp_ema_ + 0.1 * ms : ms;
+                    warp_samples_[warp_sample_next_] = ms;
+                    warp_sample_next_ = (warp_sample_next_ + 1) % kTimingWindow;
+                    warp_sample_count_ = std::min(kTimingWindow, warp_sample_count_ + 1);
+                }
             }
             if (intake_slot_[frame_index_]) {  // a new game frame taken in between refreshes
                 if (b > a && continuation_slot_[frame_index_]) {
@@ -11488,7 +11496,7 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
                 const double seconds = (double(gpu) - double(calib_gpu_)) / double(timestamp_frequency_);
                 return static_cast<std::int64_t>(double(calib_cpu_) + seconds * double(qf.QuadPart));
             };
-            if (b > a && a > 0) { timing_ = {submit_qpc_[frame_index_], to_qpc(a), to_qpc(b), true}; }
+            if (timing_epoch_matches && b > a && a > 0) { timing_ = {submit_qpc_[frame_index_], to_qpc(a), to_qpc(b), true}; }
             D3D12_RANGE none{0, 0};
             readback_->Unmap(0, &none);
         }
@@ -11730,7 +11738,10 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
     pass_count_[frame_index_] = 0;
     reset_allocator(frame_values_[frame_index_]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
-    if (timestamps_) list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * 2);
+    if (timestamps_) {
+        timing_slot_epoch_[frame_index_] = timing_epoch_;
+        list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * 2);
+    }
     stages_marked_ = 0;
     stage_valid_[frame_index_] = false;
     ID3D12DescriptorHeap* heaps[] = {heap_.Get()};

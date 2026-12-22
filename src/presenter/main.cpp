@@ -1408,7 +1408,8 @@ void render_thread() {
         UINT prev_count = 0, stat_count = 0, stat_refresh = 0;
         int pressure_windows = 0, clear_windows = 0;
         bool flow_pressure = false;
-        std::int64_t last_stats_qpc = 0;
+        std::int64_t last_stats_qpc = 0, last_stats_sync_qpc = 0;
+        UINT last_stats_present_count = 0, last_stats_sync_refresh = 0;
     } auto_lead;
     struct PlannedFrame { std::int64_t submit = 0, tick = 0; };
     PlannedFrame planned[16];
@@ -3281,7 +3282,14 @@ void render_thread() {
             }
             // Presents replaced before they were shown (more presents than refreshes showing them between two
             // statistics): with the newest frame shown at each refresh, a frame that missed its refresh.
-            if (ps.hr == S_OK && ps.present_count) auto_lead.last_stats_qpc = qpc_now();
+            if (ps.hr == S_OK && ps.present_count &&
+                (ps.present_count != auto_lead.last_stats_present_count ||
+                 ps.sync_refresh != auto_lead.last_stats_sync_refresh || ps.sync_qpc != auto_lead.last_stats_sync_qpc)) {
+                auto_lead.last_stats_qpc = qpc_now();
+                auto_lead.last_stats_present_count = ps.present_count;
+                auto_lead.last_stats_sync_refresh = ps.sync_refresh;
+                auto_lead.last_stats_sync_qpc = ps.sync_qpc;
+            }
             if (ps.hr == S_OK && ps.present_count && ps.present_count != auto_lead.stat_count) {
                 if (auto_lead.stat_count && ps.present_count > auto_lead.stat_count && ps.present_refresh > auto_lead.stat_refresh) {
                     const UINT presents = ps.present_count - auto_lead.stat_count, refreshes = ps.present_refresh - auto_lead.stat_refresh;
