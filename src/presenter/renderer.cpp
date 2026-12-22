@@ -10123,15 +10123,19 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         // reach, t22 of the passes - see cs_tether_need. The default passes only: five coarse, then the fused fine end)
         const UINT tw = (hw + 7) / 8, th = (hh + 7) / 8;
         const UINT span_w = (aw + 7) / 8, span_h = (ah + 7) / 8;
+        const UINT span_extent = std::min(std::min(tw, th), 35u);
+        UINT span_levels = 0;
+        for (UINT n = span_extent; n > 1; n >>= 1) ++span_levels;  // (the largest square table any clipped query can use)
         const bool spans = (tether_adapt_ || tether_skip_) && fused && ensure_private(kPTetherN, span_w, span_h, DXGI_FORMAT_R32_FLOAT) &&
                            ensure_private(kPTetherS, span_w, span_h, DXGI_FORMAT_R32_FLOAT);
-        // The summary scheme is used only for active maps at least 32x32; smaller maps keep the original scan.
-        const bool span_pyramid = spans && tether_span_pyramid_ && tw >= 32 && th >= 32 &&
-            ensure_private(kPTetherMax2, span_w - 1, span_h - 1, DXGI_FORMAT_R32_FLOAT) &&
-            ensure_private(kPTetherMax4, span_w - 3, span_h - 3, DXGI_FORMAT_R32_FLOAT) &&
-            ensure_private(kPTetherMax8, span_w - 7, span_h - 7, DXGI_FORMAT_R32_FLOAT) &&
-            ensure_private(kPTetherMax16, span_w - 15, span_h - 15, DXGI_FORMAT_R32_FLOAT) &&
-            ensure_private(kPTetherMax32, span_w - 31, span_h - 31, DXGI_FORMAT_R32_FLOAT);
+        // Three square-table origins per axis cover all 35x35 windows when the active map's short side is >=16.
+        // Unused large levels still get 1x1 resources for valid descriptors, but are not built or sampled.
+        const bool span_pyramid = spans && tether_span_pyramid_ && tw >= 16 && th >= 16 &&
+            ensure_private(kPTetherMax2, span_w > 1 ? span_w - 1 : 1, span_h > 1 ? span_h - 1 : 1, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax4, span_w > 3 ? span_w - 3 : 1, span_h > 3 ? span_h - 3 : 1, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax8, span_w > 7 ? span_w - 7 : 1, span_h > 7 ? span_h - 7 : 1, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax16, span_w > 15 ? span_w - 15 : 1, span_h > 15 ? span_h - 15 : 1, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax32, span_w > 31 ? span_w - 31 : 1, span_h > 31 ? span_h - 31 : 1, DXGI_FORMAT_R32_FLOAT);
         const bool adapt = tether_adapt_ && spans;
         // (set_tether_skip: blocks with no tear within reach left as they are by every pass - +16384 on the passes' alpha)
         const float quiet = tether_skip_ && spans ? 16384.0f : 0.0f;
@@ -10150,7 +10154,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 const PrivateId levels[5] = {kPTetherMax2, kPTetherMax4, kPTetherMax8, kPTetherMax16, kPTetherMax32};
                 PrivateId src_id = kPTetherN;
                 UINT src_w = tw, src_h = th, previous_side = 1;
-                for (int level = 0; level < 5; ++level) {
+                for (UINT level = 0; level < span_levels; ++level) {
                     const PrivateId dst_id = levels[level];
                     set_x_srv(kWSrv(kWTetherSpan) + 22, src_id);
                     set_x_uav(kWUav(kWTetherSpan) + 0, dst_id);
