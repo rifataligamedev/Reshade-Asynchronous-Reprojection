@@ -4700,7 +4700,7 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
         tf_t[i] = all(q >= 0) && all(q < hs) ? tt_tb_t.Load(int3(q, 0)) : float2(0, 0);
     }
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (int it = 0; it < iterations; ++it) {
+    [loop] for (int it = 0; it < iterations; ++it) {
         // (2, then 1: from the constants, alpha = 2, not literals - folded at compile time, the limits came out rounded unlike
         // cs_tether_step's and the result differed)
         const int step = (max(1, int(abs(alpha) + 0.5)) & 8191) >> (it == 0 ? 0 : 1);
@@ -10244,7 +10244,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             transition(private_[in_a ? kPTetherB : kPTetherA], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             // Experimental Pascal path: three fine passes instead of the usual five.
             // FW_TETHER_FINE_PASSES=3 enables it; the default path remains unchanged.
-            static const bool tether_fine_fast = [] { const wchar_t* unused = nullptr; (void)unused; const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
+            static const bool tether_fine_fast = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
             tc.alpha = 2.0f + quiet + (tether_fine_fast ? 8192.0f : 0.0f);
             w_dispatch(cs_tether_fine_.Get(), &tc, wc, in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
             in_a = !in_a;
