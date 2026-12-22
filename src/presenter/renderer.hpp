@@ -121,7 +121,7 @@ public:
 
     // Frame recording. begin_frame starts a refresh (warp + present) on the realtime queue.
     ID3D12GraphicsCommandList* begin_frame();
-    // Split queues (paced): a new game frame is taken in on its own compute queue
+    // Split queues (XPAR's own engine, paced): a new game frame is taken in on its own compute queue
     // (normal priority) into one set of the textures the warp reads, while the warp keeps reading the
     // other, shown set; the warp never waits behind the several ms of HUD/mask work of a new frame.
     // Without split queues everything is recorded on the realtime queue as before.
