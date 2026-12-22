@@ -10215,6 +10215,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
             stamp(kPassWarpFieldEnd);
+            stamp(kPassWarpSolveStart);
             set_x_srv(kWSrv(kWTetherAB) + 22, kPTetherS);
             set_x_srv(kWSrv(kWTetherBA) + 22, kPTetherS);
             // (the far steps of the shipped passes where a tear needs them, the near ones of the 8 x 2, 4 x 3 schedule elsewhere)
@@ -10269,6 +10270,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             w_dispatch(cs_tether_final_.Get(), &c, wc, kWTetherFinal, (c.rect[2] + 7) / 8, (c.rect[3] + 7) / 8);
             transition(private_[kPTetherF], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
+        stamp(kPassWarpSolveEnd);
         tether_field = kPTetherF;
         set_x_srv(t + 19, tether_field);
         // (set_tether_dither: the span tiles for the warp's test - see ow_tether_quiet; only where the passes skipped the untorn)
