@@ -12497,21 +12497,18 @@ IngestedSource Renderer::ingest(const Shared& shared, int slot, const std::funct
 LatewarpInputs Renderer::latewarp_inputs(const IngestedSource& src, bool use_ui_tags, bool for_latewarp) {
     LatewarpInputs in;
     const bool split = use_ui_tags && src.has_hudless && src.has_ui;
-    // With split queues the intake writes the back set while Latewarp reads the completed shown set.
-    // kPMotion is included in shown_id for this path; output remains private to the refresh queue.
-    const Private& backbuffer = shown(kPBackbuffer);
-    in.backbuffer = backbuffer.texture.Get();
-    in.hudless = split ? shown(kPHudless).texture.Get() : in.backbuffer;
+    in.backbuffer = private_[kPBackbuffer].texture.Get();
+    in.hudless = split ? private_[kPHudless].texture.Get() : in.backbuffer;
     // Latewarp always takes a UI layer: an empty one (zero-initialised, 8-bit, screen size) for games without - only
     // while Latewarp is the engine (32 MB at 4K).
-    if (for_latewarp && !split && backbuffer.texture)
-        ensure_private(kPZeroUi, backbuffer.width, backbuffer.height, DXGI_FORMAT_R8G8B8A8_UNORM);
+    if (for_latewarp && !split && private_[kPBackbuffer].texture)
+        ensure_private(kPZeroUi, private_[kPBackbuffer].width, private_[kPBackbuffer].height, DXGI_FORMAT_R8G8B8A8_UNORM);
     else if (!for_latewarp && private_[kPZeroUi].texture) {
         retire(kPZeroUi);
     }
-    in.ui = split ? shown(kPUi).texture.Get() : private_[kPZeroUi].texture.Get();
-    in.depth = shown(kPDepth).texture.Get();
-    in.motion = shown(kPMotion).texture.Get();
+    in.ui = split ? private_[kPUi].texture.Get() : private_[kPZeroUi].texture.Get();
+    in.depth = private_[kPDepth].texture.Get();
+    in.motion = private_[kPMotion].texture.Get();
     in.output = private_[kPOutput].texture.Get();
     in.color_rect = src.color_rect;
     in.depth_rect = src.depth_rect;
