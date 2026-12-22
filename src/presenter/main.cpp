@@ -3336,24 +3336,24 @@ void render_thread() {
                                                          : std::max(auto_lead.margin_ms - 0.05, 0.5);
                 // (the usual count only from a window that mostly agrees: one of mostly late frames would hide them)
                 if (auto_lead.usual < 0 || auto_lead.refreshes[mode] * 10 >= auto_lead.matched * 9) auto_lead.usual = mode;
-                double ready_p99_ms = 0.0;
-                bool ready_p99_valid = false;
+                double ready_p95_ms = 0.0;
+                bool ready_p95_valid = false;
                 if (auto_lead.ready.size() >= 60) {
                     auto& v = auto_lead.ready;
                     // With half-sized windows, p95 is less sensitive to one worst-case timing sample than p99.
                     const std::size_t k = std::min(v.size() - 1, v.size() * 95 / 100);
                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-                    ready_p99_ms = v[k];
-                    ready_p99_valid = true;
-                    auto_lead.target_ms = std::clamp(ready_p99_ms + auto_lead.margin_ms, 1.0, 8.0);
+                    ready_p95_ms = v[k];
+                    ready_p95_valid = true;
+                    auto_lead.target_ms = std::clamp(ready_p95_ms + auto_lead.margin_ms, 1.0, 8.0);
                     v.clear();
                 }
                 // Only shed motion-estimation work when measured GPU completion is consuming the actual
                 // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
                 // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
                 const double pressure_reserve_ms = std::min(std::clamp(auto_lead.margin_ms * 0.5, 0.5, 1.5), lead_ms * 0.5);
-                const bool pressured = ready_p99_valid && paced && lead_ms > 0.0 &&
-                    ready_p99_ms >= lead_ms - pressure_reserve_ms;
+                const bool pressured = ready_p95_valid && paced && lead_ms > 0.0 &&
+                    ready_p95_ms >= lead_ms - pressure_reserve_ms;
                 if (pressured) {
                     auto_lead.pressure_windows = std::min(auto_lead.pressure_windows + 1, 2);
                     auto_lead.clear_windows = 0;
