@@ -227,11 +227,11 @@ public:
     std::array<std::uint32_t, 2> take_submissions() { const auto s = submissions_; submissions_ = {}; return s; }
     // The work on each game frame after its textures are taken in, pass by pass (GPU timestamps): pass_stamp(p)
     // marks the end of pass p (kPassStart its beginning); each pass's time is from the stamp before it.
-    // The warp of each refresh likewise (own_warp): kPassWarpStart its beginning, then moving objects' splat, the claims
-    // (forward splat), the lean 2x2 pass, the rest (or the full warp) and the moving objects' fix.
+    // The warp of each refresh likewise (own_warp): kPassWarpStart its beginning, then the tether field preparation and solve,
+    // moving objects' splat, claims (forward splat), lean 2x2 pass, rest (or full warp) and moving objects' fix.
     // (kPassIngest: the intake itself - stamped by the replay only, dev/seq_replay FW_TIMES)
     enum IntakePass { kPassStart, kPassIngest, kPassAnalyze, kPassObjects, kPassHud, kPassCharacter, kPassMask, kPassMemory,
-                      kPassWarpStart, kPassWarpFieldStart, kPassWarpFieldEnd, kPassWarpObjects, kPassWarpClaim, kPassWarpLean, kPassWarpRest, kPassWarpFix,
+                      kPassWarpStart, kPassWarpFieldStart, kPassWarpFieldEnd, kPassWarpSolveStart, kPassWarpSolveEnd, kPassWarpObjects, kPassWarpClaim, kPassWarpLean, kPassWarpRest, kPassWarpFix,
                       // (XPAR's own motion estimate by part - stamped only with set_flow_stamps, dev/warp_replay FW_FLOW_TIMES)
                       kPassFlowStart, kPassFlowPyramid, kPassFlowSolve, kPassFlowFill, kPassFlowOut,
                       // (the motion analysis and the follow share apart - stamped only with set_share_stamps, dev/seq_replay FW_TIMES:
