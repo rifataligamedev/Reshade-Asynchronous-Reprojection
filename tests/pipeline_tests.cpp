@@ -804,6 +804,67 @@ int main(int argc, char** argv) {
         // (A) first-person weapon from motion vectors.
         renderer.reset_hud_detection();
         IngestedSource weapon_src = ingest_frame(publish(200, 0.1f, 0, true, false), false, true);
+        // Compare the complete result first; disable history fill so both runs start from identical inputs.
+        {
+            own_engine = true;
+            renderer.set_tether_dither(false);
+            renderer.set_tether_span_pyramid(false);
+            show(weapon_src, yaw);
+            const std::vector<std::uint16_t> original = px;
+            renderer.set_tether_span_pyramid(true);
+            show(weapon_src, yaw);
+            std::size_t different = 0;
+            for (std::size_t i = 0; i < std::min(original.size(), px.size()); ++i) different += original[i] != px[i];
+            EXPECT(original.size() == px.size() && different == 0,
+                   "span pyramid output is bit-identical to the original (%zu differing half values)", different);
+            renderer.set_tether_span_pyramid(false);
+            own_engine = false;
+
+            // Optional same-scene GPU A/B benchmark: FW_TETHER_SPAN_BENCH=1.
+            if (std::getenv("FW_TETHER_SPAN_BENCH")) {
+                const CameraBasis target = apply_rotation(source, {0, 0, 1}, yaw, 0, source.pos);
+                const Mat4 m = clip_source_to_target(projection, view_matrix(source, {}), view_matrix(target, {}));
+                const bool use_mask = renderer.no_warp_mask() != nullptr;
+                auto warm = [&](bool pyramid) {
+                    renderer.set_tether_span_pyramid(pyramid);
+                    for (int i = 0; i < 12; ++i) {
+                        renderer.begin_frame();
+                        const bool ok = renderer.own_warp(weapon_src, true, use_mask, m.data(), true);
+                        renderer.finish_frame(ok, 0);
+                    }
+                    renderer.wait_idle();
+                    for (int i = 0; i < 3; ++i) { renderer.begin_frame(); renderer.finish_frame(false, 0); renderer.wait_idle(); }
+                    renderer.take_gpu_usage(); renderer.take_pass_times();
+                };
+                struct SpanBench { double warp_ms = 0, field_ms = 0; std::uint32_t warps = 0, field_warps = 0; };
+                auto measure = [&](bool pyramid) {
+                    renderer.set_tether_span_pyramid(pyramid);
+                    renderer.wait_idle();
+                    renderer.take_gpu_usage(); renderer.take_pass_times();
+                    for (int i = 0; i < 64; ++i) {
+                        renderer.begin_frame();
+                        const bool ok = renderer.own_warp(weapon_src, true, use_mask, m.data(), true);
+                        renderer.finish_frame(ok, 0);
+                    }
+                    renderer.wait_idle();
+                    for (int i = 0; i < 3; ++i) { renderer.begin_frame(); renderer.finish_frame(false, 0); renderer.wait_idle(); }
+                    const Renderer::GpuUsage u = renderer.take_gpu_usage();
+                    const Renderer::PassTimes p = renderer.take_pass_times();
+                    SpanBench b{};
+                    b.warps = u.warps; b.field_warps = p.field_warps;
+                    b.warp_ms = u.warps ? u.warp_ms / u.warps : 0.0;
+                    b.field_ms = p.field_warps ? p.ms[Renderer::kPassWarpFieldEnd] / p.field_warps : 0.0;
+                    return b;
+                };
+                warm(false); warm(true);
+                const SpanBench baseline = measure(false), pyramid = measure(true);
+                std::printf("tether span A/B at %ux%u: original %.4f ms/warp (field %.4f), max-pyramid %.4f ms/warp (field %.4f); samples %u/%u\n",
+                            W, H, baseline.warp_ms, baseline.field_ms, pyramid.warp_ms, pyramid.field_ms,
+                            baseline.warps, pyramid.warps);
+                renderer.set_tether_span_pyramid(false);
+            }
+            renderer.set_tether_dither(true);
+        }
         show(weapon_src, 0);
         const double weapon_x0 = peak(px, w, h, true, 1);
         show(weapon_src, yaw);

@@ -4608,6 +4608,93 @@ groupshared float ts_max[64];
     }
     if (gi == 0 && all(int2(gid.xy) < ts)) tt_need_u[gid.xy] = ts_max[0];  // (u0: the span's own texture)
 }
+
+// A 2D sparse max table. Level k stores the maximum of the 2^k x 2^k source window
+// whose top-left corner is the texel. The five levels are built from the need map.
+Texture2D<float> tt_max_src_t : register(t22);
+RWTexture2D<float> tt_max_out_u : register(u0);
+[numthreads(8, 8, 1)] void cs_tether_max(uint3 id : SV_DispatchThreadID) {
+    const uint side = max(1u, uint(alpha + 0.5));
+    if (any(id.xy + uint2(side, side) >= grid)) return;
+    const int2 p = int2(id.xy), d = int2(side, 0), e = int2(0, side);
+    const float a = tt_max_src_t.Load(int3(p, 0));
+    const float b = tt_max_src_t.Load(int3(p + d, 0));
+    const float c = tt_max_src_t.Load(int3(p + e, 0));
+    const float f = tt_max_src_t.Load(int3(p + d + e, 0));
+    tt_max_out_u[id.xy] = max(max(a, b), max(c, f));
+}
+
+// The old span rule is a maximum over candidates whose own power-of-two reach covers
+// their distance. Search the largest reach first. Once a higher tier is absent from
+// its (larger) radius, it cannot appear in any smaller radius. This turns the test into
+// six exact rectangle-maximum queries rather than 1,225 candidate reads per output tile.
+Texture2D<float> tt_max2_t  : register(t22);
+Texture2D<float> tt_max4_t  : register(t23);
+Texture2D<float> tt_max8_t  : register(t24);
+Texture2D<float> tt_max16_t : register(t25);
+Texture2D<float> tt_max32_t : register(t26);
+float tether_sparse_at(uint level, int2 p) {
+    if (level == 1) return tt_max2_t.Load(int3(p, 0));
+    if (level == 2) return tt_max4_t.Load(int3(p, 0));
+    if (level == 3) return tt_max8_t.Load(int3(p, 0));
+    if (level == 4) return tt_max16_t.Load(int3(p, 0));
+    return tt_max32_t.Load(int3(p, 0));
+}
+float tether_sparse_rect(int2 lo, int2 hi) {
+    const uint2 extent = uint2(hi - lo + 1);
+    const uint level = uint(firstbithigh(min(extent.x, extent.y)));
+    const int side = 1 << level;
+    const int2 last = hi - int2(side - 1, side - 1);
+    int xs[3], ys[3];
+    int nx = 1, ny = 1;
+    xs[0] = lo.x; ys[0] = lo.y;
+    if (last.x != lo.x) {
+        const int mid = lo.x + side;
+        if (mid < last.x) xs[nx++] = mid;
+        xs[nx++] = last.x;
+    }
+    if (last.y != lo.y) {
+        const int mid = lo.y + side;
+        if (mid < last.y) ys[ny++] = mid;
+        ys[ny++] = last.y;
+    }
+    float v = 0.0;
+    [loop] for (int y = 0; y < ny; ++y)
+        [loop] for (int x = 0; x < nx; ++x)
+            v = max(v, tether_sparse_at(level, int2(xs[x], ys[y])));
+    return v;
+}
+[numthreads(8, 8, 1)] void cs_tether_span_pyramid(uint3 id : SV_DispatchThreadID) {
+    const int2 ts = int2((tether_blocks() + 7) / 8);
+    const int2 p = int2(id.xy);
+    if (any(p >= ts)) return;
+    const int2 hi = ts - 1;
+    float n = tether_sparse_rect(max(p - 17, int2(0, 0)), min(p + 17, hi));
+    float r = 0.0;
+    if (n >= 64.0) r = 64.0;
+    else {
+        n = tether_sparse_rect(max(p - 9, int2(0, 0)), min(p + 9, hi));
+        if (n >= 32.0) r = 32.0;
+        else {
+            n = tether_sparse_rect(max(p - 5, int2(0, 0)), min(p + 5, hi));
+            if (n >= 16.0) r = 16.0;
+            else {
+                n = tether_sparse_rect(max(p - 3, int2(0, 0)), min(p + 3, hi));
+                if (n >= 8.0) r = 8.0;
+                else {
+                    n = tether_sparse_rect(max(p - 2, int2(0, 0)), min(p + 2, hi));
+                    if (n >= 4.0) r = 4.0;
+                    else {
+                        n = tether_sparse_rect(max(p - 1, int2(0, 0)), min(p + 1, hi));
+                        r = n >= 2.0 ? 2.0 : n > 0.0 ? 1.0 : 0.0;
+                    }
+                }
+            }
+        }
+    }
+    tt_need_u[p] = r;
+}
+
 // The stretch limit at block p (development, dev keys TetherLimit / TetherWidth - set_tether_limit; code 0: kTetherL as always).
 // code = floor(wh2.y / 8): its low 4 bits the limit in quarters of a px a px (0: kTetherL), the next 4 the band's width cap in
 // 16 output px at 1080p (0: none). With a cap the limit grows with the tear within reach - the span (see cs_tether_need: the
@@ -7812,7 +7899,7 @@ bool Renderer::create_pipelines(std::string& error) {
         error = "warp root signature"; return false;
     }
     struct { const char* entry; ComPtr<ID3D12PipelineState>* pso; } ws[] = {
-        {"cs_own_warp", &cs_own_warp_}, {"cs_own_warp_reset", &cs_own_warp_reset_}, {"cs_own_warp_lean", &cs_own_warp_lean_}, {"cs_own_warp_seek", &cs_own_warp_seek_}, {"cs_own_warp_args", &cs_own_warp_args_}, {"cs_own_warp_rest", &cs_own_warp_rest_}, {"cs_warp_claims_clear", &cs_warp_claims_clear_}, {"cs_warp_claim", &cs_warp_claim_}, {"cs_warp_beside", &cs_warp_beside_}, {"cs_warp_held", &cs_warp_held_}, {"cs_own_warp_up", &cs_own_warp_up_}, {"cs_gen_depth", &cs_gen_depth_}, {"cs_gen_unui", &cs_gen_unui_}, {"cs_obj_join_init", &cs_obj_join_init_}, {"cs_obj_join", &cs_obj_join_}, {"cs_obj_join_final", &cs_obj_join_final_}, {"cs_still", &cs_still_}, {"cs_hold_fill", &cs_hold_fill_}, {"cs_grow_init", &cs_grow_init_}, {"cs_grow_clear", &cs_grow_clear_}, {"cs_grow", &cs_grow_}, {"cs_grow_final", &cs_grow_final_}, {"cs_share_measure", &cs_share_measure_}, {"cs_share_blur", &cs_share_blur_}, {"cs_share_bins", &cs_share_bins_}, {"cs_share_final", &cs_share_final_}, {"cs_share_up", &cs_share_up_}, {"cs_share_seam", &cs_share_seam_}, {"cs_att_hist", &cs_att_hist_}, {"cs_share_resid", &cs_share_resid_}, {"cs_resid_blur", &cs_resid_blur_}, {"cs_own_up", &cs_own_up_}, {"cs_own_halo_h", &cs_own_halo_h_}, {"cs_own_halo_v", &cs_own_halo_v_}, {"cs_to_prev", &cs_to_prev_}, {"cs_fit_sums", &cs_fit_sums_}, {"cs_fit_total", &cs_fit_total_}, {"cs_tether_init", &cs_tether_init_}, {"cs_tether_step", &cs_tether_step_}, {"cs_tether_fine", &cs_tether_fine_}, {"cs_tether_final", &cs_tether_final_}, {"cs_tether_pick", &cs_tether_pick_}, {"cs_tether_reach0", &cs_tether_reach0_}, {"cs_tether_reach", &cs_tether_reach_}, {"cs_tether_need", &cs_tether_need_}, {"cs_tether_span", &cs_tether_span_}, {"cs_pp_init", &cs_pp_init_}, {"cs_pp_down", &cs_pp_down_}, {"cs_pp_up", &cs_pp_up_},
+        {"cs_own_warp", &cs_own_warp_}, {"cs_own_warp_reset", &cs_own_warp_reset_}, {"cs_own_warp_lean", &cs_own_warp_lean_}, {"cs_own_warp_seek", &cs_own_warp_seek_}, {"cs_own_warp_args", &cs_own_warp_args_}, {"cs_own_warp_rest", &cs_own_warp_rest_}, {"cs_warp_claims_clear", &cs_warp_claims_clear_}, {"cs_warp_claim", &cs_warp_claim_}, {"cs_warp_beside", &cs_warp_beside_}, {"cs_warp_held", &cs_warp_held_}, {"cs_own_warp_up", &cs_own_warp_up_}, {"cs_gen_depth", &cs_gen_depth_}, {"cs_gen_unui", &cs_gen_unui_}, {"cs_obj_join_init", &cs_obj_join_init_}, {"cs_obj_join", &cs_obj_join_}, {"cs_obj_join_final", &cs_obj_join_final_}, {"cs_still", &cs_still_}, {"cs_hold_fill", &cs_hold_fill_}, {"cs_grow_init", &cs_grow_init_}, {"cs_grow_clear", &cs_grow_clear_}, {"cs_grow", &cs_grow_}, {"cs_grow_final", &cs_grow_final_}, {"cs_share_measure", &cs_share_measure_}, {"cs_share_blur", &cs_share_blur_}, {"cs_share_bins", &cs_share_bins_}, {"cs_share_final", &cs_share_final_}, {"cs_share_up", &cs_share_up_}, {"cs_share_seam", &cs_share_seam_}, {"cs_att_hist", &cs_att_hist_}, {"cs_share_resid", &cs_share_resid_}, {"cs_resid_blur", &cs_resid_blur_}, {"cs_own_up", &cs_own_up_}, {"cs_own_halo_h", &cs_own_halo_h_}, {"cs_own_halo_v", &cs_own_halo_v_}, {"cs_to_prev", &cs_to_prev_}, {"cs_fit_sums", &cs_fit_sums_}, {"cs_fit_total", &cs_fit_total_}, {"cs_tether_init", &cs_tether_init_}, {"cs_tether_step", &cs_tether_step_}, {"cs_tether_fine", &cs_tether_fine_}, {"cs_tether_final", &cs_tether_final_}, {"cs_tether_pick", &cs_tether_pick_}, {"cs_tether_reach0", &cs_tether_reach0_}, {"cs_tether_reach", &cs_tether_reach_}, {"cs_tether_need", &cs_tether_need_}, {"cs_tether_span", &cs_tether_span_}, {"cs_tether_span_pyramid", &cs_tether_span_pyramid_}, {"cs_tether_max", &cs_tether_max_}, {"cs_pp_init", &cs_pp_init_}, {"cs_pp_down", &cs_pp_down_}, {"cs_pp_up", &cs_pp_up_},
         {"cs_copy4", &cs_copy4_},
         {"cs_sten_clear", &cs_sten_clear_}, {"cs_sten_hist", &cs_sten_hist_}, {"cs_sten_cells", &cs_sten_cells_}, {"cs_sten_flood", &cs_sten_flood_},
         {"cs_sten_apply", &cs_sten_apply_}, {"cs_sten_count", &cs_sten_count_}, {"cs_sten_grow_init", &cs_sten_grow_init_}, {"cs_sten_grow", &cs_sten_grow_}, {"cs_sten_age", &cs_sten_age_}, {"cs_sten_close", &cs_sten_close_}, {"cs_sten_comp_clear", &cs_sten_comp_clear_}, {"cs_sten_comp_count", &cs_sten_comp_count_}, {"cs_sten_comp_max", &cs_sten_comp_max_}, {"cs_sten_prune", &cs_sten_prune_}, {"cs_sten_luma", &cs_sten_luma_}, {"cs_sten_elig", &cs_sten_elig_}, {"cs_sten_fringe", &cs_sten_fringe_}, {"cs_sten_fringe_apply", &cs_sten_fringe_apply_}};
@@ -9703,7 +9790,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
     // (the shown set with split queues)
     if (!src.valid || !src.has_depth || !private_[kPOutput].texture || !shown(kPDepth).texture) return false;
     // (GPU time by pass, the warps whose stamps fit the list's - see pass_stamp; not the paths capture's own warp)
-    const bool stamps = !in_paths_ && pass_count_[frame_index_] + 6 <= kPassStamps;
+    const bool stamps = !in_paths_ && pass_count_[frame_index_] + 8 <= kPassStamps;
     auto stamp = [&](IntakePass p) { if (stamps) pass_stamp(p); };
     stamp(kPassWarpStart);
     const bool split = use_ui_tags && src.has_hudless && src.has_ui && shown(kPHudless).texture && shown(kPUi).texture;
@@ -9991,8 +10078,16 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         // (set_tether_adaptive, a variant: the steps per area - each 8 x 8 blocks' largest tear, then the step it needs within
         // reach, t22 of the passes - see cs_tether_need. The default passes only: five coarse, then the fused fine end)
         const UINT tw = (hw + 7) / 8, th = (hh + 7) / 8;
-        const bool spans = (tether_adapt_ || tether_skip_) && fused && ensure_private(kPTetherN, (aw + 7) / 8, (ah + 7) / 8, DXGI_FORMAT_R32_FLOAT) &&
-                           ensure_private(kPTetherS, (aw + 7) / 8, (ah + 7) / 8, DXGI_FORMAT_R32_FLOAT);
+        const UINT span_w = (aw + 7) / 8, span_h = (ah + 7) / 8;
+        const bool spans = (tether_adapt_ || tether_skip_) && fused && ensure_private(kPTetherN, span_w, span_h, DXGI_FORMAT_R32_FLOAT) &&
+                           ensure_private(kPTetherS, span_w, span_h, DXGI_FORMAT_R32_FLOAT);
+        // The summary scheme is used only for active maps at least 32x32; smaller maps keep the original scan.
+        const bool span_pyramid = spans && tether_span_pyramid_ && tw >= 32 && th >= 32 &&
+            ensure_private(kPTetherMax2, span_w - 1, span_h - 1, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax4, span_w - 3, span_h - 3, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax8, span_w - 7, span_h - 7, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax16, span_w - 15, span_h - 15, DXGI_FORMAT_R32_FLOAT) &&
+            ensure_private(kPTetherMax32, span_w - 31, span_h - 31, DXGI_FORMAT_R32_FLOAT);
         const bool adapt = tether_adapt_ && spans;
         // (set_tether_skip: blocks with no tear within reach left as they are by every pass - +16384 on the passes' alpha)
         const float quiet = tether_skip_ && spans ? 16384.0f : 0.0f;
@@ -10004,13 +10099,43 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             set_x_uav(kWUav(kWTetherNeed) + 0, kPTetherN); set_x_uav(kWUav(kWTetherNeed) + 1, kPTetherN);
             transition(private_[kPTetherA], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(private_[kPTetherN], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            stamp(kPassWarpFieldStart);
             w_dispatch(cs_tether_need_.Get(), &c, wc, kWTetherNeed, gx, gy);
             transition(private_[kPTetherN], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            set_x_srv(kWSrv(kWTetherSpan) + 22, kPTetherN);
-            set_x_uav(kWUav(kWTetherSpan) + 0, kPTetherS); set_x_uav(kWUav(kWTetherSpan) + 1, kPTetherS);
-            transition(private_[kPTetherS], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            w_dispatch(cs_tether_span_.Get(), &c, wc, kWTetherSpan, tw, th);
-            transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (span_pyramid) {
+                const PrivateId levels[5] = {kPTetherMax2, kPTetherMax4, kPTetherMax8, kPTetherMax16, kPTetherMax32};
+                PrivateId src_id = kPTetherN;
+                UINT src_w = tw, src_h = th, previous_side = 1;
+                for (int level = 0; level < 5; ++level) {
+                    const PrivateId dst_id = levels[level];
+                    set_x_srv(kWSrv(kWTetherSpan) + 22, src_id);
+                    set_x_uav(kWUav(kWTetherSpan) + 0, dst_id);
+                    set_x_uav(kWUav(kWTetherSpan) + 1, dst_id);
+                    transition(private_[src_id], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    transition(private_[dst_id], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    XConstants mc = c;
+                    mc.grid[0] = src_w; mc.grid[1] = src_h;
+                    mc.alpha = float(previous_side);
+                    const UINT dst_w = src_w - previous_side, dst_h = src_h - previous_side;
+                    w_dispatch(cs_tether_max_.Get(), &mc, wc, kWTetherSpan, (dst_w + 7) / 8, (dst_h + 7) / 8);
+                    transition(private_[dst_id], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    src_id = dst_id; src_w = dst_w; src_h = dst_h; previous_side *= 2;
+                }
+                for (int level = 0; level < 5; ++level)
+                    set_x_srv(kWSrv(kWTetherSpan) + 22 + level, levels[level]);
+                set_x_uav(kWUav(kWTetherSpan) + 0, kPTetherS);
+                set_x_uav(kWUav(kWTetherSpan) + 1, kPTetherS);
+                transition(private_[kPTetherS], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                w_dispatch(cs_tether_span_pyramid_.Get(), &c, wc, kWTetherSpan, tw, th);
+                transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            } else {
+                set_x_srv(kWSrv(kWTetherSpan) + 22, kPTetherN);
+                set_x_uav(kWUav(kWTetherSpan) + 0, kPTetherS); set_x_uav(kWUav(kWTetherSpan) + 1, kPTetherS);
+                transition(private_[kPTetherS], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                w_dispatch(cs_tether_span_.Get(), &c, wc, kWTetherSpan, tw, th);
+                transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            stamp(kPassWarpFieldEnd);
             set_x_srv(kWSrv(kWTetherAB) + 22, kPTetherS);
             set_x_srv(kWSrv(kWTetherBA) + 22, kPTetherS);
             // (the far steps of the shipped passes where a tear needs them, the near ones of the 8 x 2, 4 x 3 schedule elsewhere)
@@ -10946,7 +11071,7 @@ bool Renderer::ensure_private(PrivateId id, std::uint32_t w, std::uint32_t h, DX
     return true;
 }
 
-static const char* const kPrivNames[] = {"Backbuffer", "Hudless", "Ui", "Depth", "Motion", "ZeroUi", "Output", "Object", "ObjKindA", "ObjKindB", "Gen0", "Gen1", "Gen2", "GenZ0", "GenZ1", "GenZ2", "Previous", "HudScore", "Mask", "Scene", "Attached", "World", "Fill", "Mem0", "Mem1", "MemZ0", "MemZ1", "RampRows", "Ramp", "WarpMask", "HudKind", "StashColor", "StashDepth", "StashMotion", "StashHudless", "Stash2Color", "Stash2Hudless", "Stash2Depth", "Stash2Motion", "LumaA", "LumaB", "Feat", "FlowA", "FlowB", "RetCells", "RetEncl", "RetA", "RetB", "RetLayer", "HudLearned", "HudTiles", "WarpClaims", "Still", "GrowA", "GrowB", "Probe", "ProbeTilesA", "ProbeTilesB", "ShareA", "ShareB", "ShareT", "Share", "RetDirtyA", "RetDirtyB", "ShareT2", "ShareHalf", "RecColour", "RecUi", "ShareResid", "OwnMove", "Paths", "ShareSeam", "AttHist", "MemVis", "UiTiles", "WarpBeside", "WarpHeld", "LowScene", "MaskRaw", "MemF0", "MemF1", "MemFZ0", "MemFZ1", "GunMove", "MemRatio", "MotionProbe", "MotionGame", "Stencil", "StenCellsA", "StenCellsB", "StenMask", "StenGrowA", "StenGrowB", "StenAge", "StenLumaA", "StenLumaB", "StenElig", "StenFringeA", "StenFringeB", "DepthVA", "DepthVB", "MemMask", "ShareSm", "ShareSmA", "RecOut", "TetherA", "TetherB", "TetherT", "TetherF", "TetherP", "GunFlag", "OwnT", "ToPrev", "PrevCol", "PrevTo", "FitPart", "Fit", "TetherRA", "TetherRB", "OwnTiles", "TetherN", "TetherS", "ProbeFoot", "LayerPrev", "FillPrev", "Push0", "Push1", "Push2", "Push3", "Push4", "Push5"};
+static const char* const kPrivNames[] = {"Backbuffer", "Hudless", "Ui", "Depth", "Motion", "ZeroUi", "Output", "Object", "ObjKindA", "ObjKindB", "Gen0", "Gen1", "Gen2", "GenZ0", "GenZ1", "GenZ2", "Previous", "HudScore", "Mask", "Scene", "Attached", "World", "Fill", "Mem0", "Mem1", "MemZ0", "MemZ1", "RampRows", "Ramp", "WarpMask", "HudKind", "StashColor", "StashDepth", "StashMotion", "StashHudless", "Stash2Color", "Stash2Hudless", "Stash2Depth", "Stash2Motion", "LumaA", "LumaB", "Feat", "FlowA", "FlowB", "RetCells", "RetEncl", "RetA", "RetB", "RetLayer", "HudLearned", "HudTiles", "WarpClaims", "Still", "GrowA", "GrowB", "Probe", "ProbeTilesA", "ProbeTilesB", "ShareA", "ShareB", "ShareT", "Share", "RetDirtyA", "RetDirtyB", "ShareT2", "ShareHalf", "RecColour", "RecUi", "ShareResid", "OwnMove", "Paths", "ShareSeam", "AttHist", "MemVis", "UiTiles", "WarpBeside", "WarpHeld", "LowScene", "MaskRaw", "MemF0", "MemF1", "MemFZ0", "MemFZ1", "GunMove", "MemRatio", "MotionProbe", "MotionGame", "Stencil", "StenCellsA", "StenCellsB", "StenMask", "StenGrowA", "StenGrowB", "StenAge", "StenLumaA", "StenLumaB", "StenElig", "StenFringeA", "StenFringeB", "DepthVA", "DepthVB", "MemMask", "ShareSm", "ShareSmA", "RecOut", "TetherA", "TetherB", "TetherT", "TetherF", "TetherP", "GunFlag", "OwnT", "ToPrev", "PrevCol", "PrevTo", "FitPart", "Fit", "TetherRA", "TetherRB", "OwnTiles", "TetherN", "TetherS", "ProbeFoot", "LayerPrev", "FillPrev", "Push0", "Push1", "Push2", "Push3", "Push4", "Push5", "TetherMax2", "TetherMax4", "TetherMax8", "TetherMax16", "TetherMax32"};
 
 UINT Renderer::note_desc(UINT index, ID3D12Resource* r) {
     if (seam_audit_) desc_res_[index] = r;
@@ -11494,6 +11619,7 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
                 for (int k = 0; k < pass_count_[frame_index_]; ++k) {
                     pass_times_.frames += pass_ids_[frame_index_][k] == kPassStart;
                     pass_times_.warps += pass_ids_[frame_index_][k] == kPassWarpStart;
+                    pass_times_.field_warps += pass_ids_[frame_index_][k] == kPassWarpFieldEnd;
                 }
             }
             D3D12_RANGE none{0, 0};
