@@ -4676,6 +4676,9 @@ groupshared float2 tf_b[kTfSide * kTfSide];
 groupshared float tf_z[kTfSide * kTfSide];  // (the nearness: no pass changes it)
 groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - see tether_pull)
 [numthreads(16, 16, 1)] void cs_tether_fine(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
+    const uint mode = uint(abs(alpha) + 0.5);
+    const bool reduced_passes = (mode & 8192u) != 0;
+    const int iterations = reduced_passes ? 3 : 5;
     const int2 hs = int2(tether_blocks());
     const int2 o = int2(gid.xy) * kTfOut - kTfHalo;
     // (alpha + 16384, set_tether_skip: a group whose 16 x 16 blocks - 2 x 2 spans' tiles - have no tear within reach writes them as
@@ -4697,10 +4700,10 @@ groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - se
         tf_t[i] = all(q >= 0) && all(q < hs) ? tt_tb_t.Load(int3(q, 0)) : float2(0, 0);
     }
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (int it = 0; it < 5; ++it) {
+    [loop] for (int it = 0; it < iterations; ++it) {
         // (2, then 1: from the constants, alpha = 2, not literals - folded at compile time, the limits came out rounded unlike
         // cs_tether_step's and the result differed)
-        const int step = (max(1, int(abs(alpha) + 0.5)) & 16383) >> (it == 0 ? 0 : 1);
+        const int step = (max(1, int(abs(alpha) + 0.5)) & 8191) >> (it == 0 ? 0 : 1);
         // (only what a later pass still reads: the tile less 2 at the first pass, then 1 more each - their neighbours were all
         // worked out by the pass before)
         const int lo = it == 0 ? 2 : 2 + it, side = kTfSide - 2 * lo;
@@ -10239,7 +10242,10 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         if (fused) {
             transition(private_[in_a ? kPTetherA : kPTetherB], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(private_[in_a ? kPTetherB : kPTetherA], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            tc.alpha = 2.0f + quiet;
+            // Experimental Pascal path: three fine passes instead of the usual five.
+            // FW_TETHER_FINE_PASSES=3 enables it; the default path remains unchanged.
+            static const bool tether_fine_fast = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
+            tc.alpha = 2.0f + quiet + (tether_fine_fast ? 8192.0f : 0.0f);
             w_dispatch(cs_tether_fine_.Get(), &tc, wc, in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
             in_a = !in_a;
         } else if (passes_all == 0) {  // (development, FW_TETHER_IT with no passes at all: one at step 1, for the corrections the claims read)
