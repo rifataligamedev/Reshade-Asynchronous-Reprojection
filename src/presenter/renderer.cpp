@@ -4609,92 +4609,6 @@ groupshared float ts_max[64];
     if (gi == 0 && all(int2(gid.xy) < ts)) tt_need_u[gid.xy] = ts_max[0];  // (u0: the span's own texture)
 }
 
-// A 2D sparse max table. Level k stores the maximum of the 2^k x 2^k source window
-// whose top-left corner is the texel. The five levels are built from the need map.
-Texture2D<float> tt_max_src_t : register(t22);
-RWTexture2D<float> tt_max_out_u : register(u0);
-[numthreads(8, 8, 1)] void cs_tether_max(uint3 id : SV_DispatchThreadID) {
-    const uint side = max(1u, uint(alpha + 0.5));
-    if (any(id.xy + uint2(side, side) >= grid)) return;
-    const int2 p = int2(id.xy), d = int2(side, 0), e = int2(0, side);
-    const float a = tt_max_src_t.Load(int3(p, 0));
-    const float b = tt_max_src_t.Load(int3(p + d, 0));
-    const float c = tt_max_src_t.Load(int3(p + e, 0));
-    const float f = tt_max_src_t.Load(int3(p + d + e, 0));
-    tt_max_out_u[id.xy] = max(max(a, b), max(c, f));
-}
-
-// The old span rule is a maximum over candidates whose own power-of-two reach covers
-// their distance. Search the largest reach first. Once a higher tier is absent from
-// its (larger) radius, it cannot appear in any smaller radius. This turns the test into
-// six exact rectangle-maximum queries rather than 1,225 candidate reads per output tile.
-Texture2D<float> tt_max2_t  : register(t22);
-Texture2D<float> tt_max4_t  : register(t23);
-Texture2D<float> tt_max8_t  : register(t24);
-Texture2D<float> tt_max16_t : register(t25);
-Texture2D<float> tt_max32_t : register(t26);
-float tether_sparse_at(uint level, int2 p) {
-    if (level == 1) return tt_max2_t.Load(int3(p, 0));
-    if (level == 2) return tt_max4_t.Load(int3(p, 0));
-    if (level == 3) return tt_max8_t.Load(int3(p, 0));
-    if (level == 4) return tt_max16_t.Load(int3(p, 0));
-    return tt_max32_t.Load(int3(p, 0));
-}
-float tether_span_power(float need) {
-    need = min(need, 64.0);
-    if (need <= 0.0) return 0.0;
-    return need < 1.0 ? 1.0 : exp2(floor(log2(need)));
-}
-float tether_sparse_rect(int2 lo, int2 hi) {
-    const uint2 extent = uint2(hi - lo + 1);
-    const uint level = uint(firstbithigh(min(extent.x, extent.y)));
-    const int side = 1 << level;
-    const int2 last = hi - int2(side - 1, side - 1);
-    int xs[3], ys[3];
-    int nx = 1, ny = 1;
-    xs[0] = lo.x; ys[0] = lo.y;
-    const int mid_x = lo.x + side, mid_y = lo.y + side;
-    if (mid_x < last.x) xs[nx++] = mid_x;
-    if (last.x != lo.x) xs[nx++] = last.x;
-    if (mid_y < last.y) ys[ny++] = mid_y;
-    if (last.y != lo.y) ys[ny++] = last.y;
-    float v = 0.0;
-    [loop] for (int y = 0; y < ny; ++y)
-        [loop] for (int x = 0; x < nx; ++x)
-            v = max(v, tether_sparse_at(level, int2(xs[x], ys[y])));
-    return v;
-}
-[numthreads(8, 8, 1)] void cs_tether_span_pyramid(uint3 id : SV_DispatchThreadID) {
-    const int2 ts = int2((tether_blocks() + 7) / 8);
-    const int2 p = int2(id.xy);
-    if (any(p >= ts)) return;
-    const int2 hi = ts - 1;
-    float n = tether_span_power(tether_sparse_rect(max(p - 17, int2(0, 0)), min(p + 17, hi)));
-    float r = 0.0;
-    if (n >= 64.0) r = 64.0;
-    else {
-        n = tether_span_power(tether_sparse_rect(max(p - 9, int2(0, 0)), min(p + 9, hi)));
-        if (n >= 32.0) r = 32.0;
-        else {
-            n = tether_span_power(tether_sparse_rect(max(p - 5, int2(0, 0)), min(p + 5, hi)));
-            if (n >= 16.0) r = 16.0;
-            else {
-                n = tether_span_power(tether_sparse_rect(max(p - 3, int2(0, 0)), min(p + 3, hi)));
-                if (n >= 8.0) r = 8.0;
-                else {
-                    n = tether_span_power(tether_sparse_rect(max(p - 2, int2(0, 0)), min(p + 2, hi)));
-                    if (n >= 4.0) r = 4.0;
-                    else {
-                        n = tether_span_power(tether_sparse_rect(max(p - 1, int2(0, 0)), min(p + 1, hi)));
-                        r = n >= 2.0 ? 2.0 : n > 0.0 ? 1.0 : 0.0;
-                    }
-                }
-            }
-        }
-    }
-    tt_need_u[p] = r;
-}
-
 // The stretch limit at block p (development, dev keys TetherLimit / TetherWidth - set_tether_limit; code 0: kTetherL as always).
 // code = floor(wh2.y / 8): its low 4 bits the limit in quarters of a px a px (0: kTetherL), the next 4 the band's width cap in
 // 16 output px at 1080p (0: none). With a cap the limit grows with the tear within reach - the span (see cs_tether_need: the
@@ -7150,6 +7064,113 @@ RWTexture2D<float4> rec_ui_u : register(u1);
 }
 )";
 
+// These kernels are deliberately kept out of kShadersX: changing that shared source string
+// would invalidate the cached bytecode for every existing warp kernel.
+const char kShadersTether[] = R"(
+cbuffer X : register(b0) {
+    row_major float4x4 clip_to_prev;
+    uint4 rect;
+    uint2 grid;
+    uint2 mv_size;
+    uint2 out_size;
+    float2 mv_scale;
+    float alpha;
+    float threshold;
+    uint groups_x;
+    uint flags;
+};
+uint tether_b() { return max(1u, groups_x & 65535u); }
+uint2 tether_blocks() { return (rect.zw + tether_b() - 1) / tether_b(); }
+RWTexture2D<float> tt_need_u : register(u0);
+// A 2D sparse max table. Level k stores the maximum of the 2^k x 2^k source window
+// whose top-left corner is the texel. The five levels are built from the need map.
+Texture2D<float> tt_max_src_t : register(t22);
+RWTexture2D<float> tt_max_out_u : register(u0);
+[numthreads(8, 8, 1)] void cs_tether_max(uint3 id : SV_DispatchThreadID) {
+    const uint side = max(1u, uint(alpha + 0.5));
+    if (any(id.xy + uint2(side, side) >= grid)) return;
+    const int2 p = int2(id.xy), d = int2(side, 0), e = int2(0, side);
+    const float a = tt_max_src_t.Load(int3(p, 0));
+    const float b = tt_max_src_t.Load(int3(p + d, 0));
+    const float c = tt_max_src_t.Load(int3(p + e, 0));
+    const float f = tt_max_src_t.Load(int3(p + d + e, 0));
+    tt_max_out_u[id.xy] = max(max(a, b), max(c, f));
+}
+
+// The old span rule is a maximum over candidates whose own power-of-two reach covers
+// their distance. Search the largest reach first. Once a higher tier is absent from
+// its (larger) radius, it cannot appear in any smaller radius. This turns the test into
+// six exact rectangle-maximum queries rather than 1,225 candidate reads per output tile.
+Texture2D<float> tt_max2_t  : register(t22);
+Texture2D<float> tt_max4_t  : register(t23);
+Texture2D<float> tt_max8_t  : register(t24);
+Texture2D<float> tt_max16_t : register(t25);
+Texture2D<float> tt_max32_t : register(t26);
+float tether_sparse_at(uint level, int2 p) {
+    if (level == 1) return tt_max2_t.Load(int3(p, 0));
+    if (level == 2) return tt_max4_t.Load(int3(p, 0));
+    if (level == 3) return tt_max8_t.Load(int3(p, 0));
+    if (level == 4) return tt_max16_t.Load(int3(p, 0));
+    return tt_max32_t.Load(int3(p, 0));
+}
+float tether_span_power(float need) {
+    need = min(need, 64.0);
+    if (need <= 0.0) return 0.0;
+    return need < 1.0 ? 1.0 : exp2(floor(log2(need)));
+}
+float tether_sparse_rect(int2 lo, int2 hi) {
+    const uint2 extent = uint2(hi - lo + 1);
+    const uint level = uint(firstbithigh(min(extent.x, extent.y)));
+    const int side = 1 << level;
+    const int2 last = hi - int2(side - 1, side - 1);
+    int xs[3], ys[3];
+    int nx = 1, ny = 1;
+    xs[0] = lo.x; ys[0] = lo.y;
+    const int mid_x = lo.x + side, mid_y = lo.y + side;
+    if (mid_x < last.x) xs[nx++] = mid_x;
+    if (last.x != lo.x) xs[nx++] = last.x;
+    if (mid_y < last.y) ys[ny++] = mid_y;
+    if (last.y != lo.y) ys[ny++] = last.y;
+    float v = 0.0;
+    [loop] for (int y = 0; y < ny; ++y)
+        [loop] for (int x = 0; x < nx; ++x)
+            v = max(v, tether_sparse_at(level, int2(xs[x], ys[y])));
+    return v;
+}
+[numthreads(8, 8, 1)] void cs_tether_span_pyramid(uint3 id : SV_DispatchThreadID) {
+    const int2 ts = int2((tether_blocks() + 7) / 8);
+    const int2 p = int2(id.xy);
+    if (any(p >= ts)) return;
+    const int2 hi = ts - 1;
+    float n = tether_span_power(tether_sparse_rect(max(p - 17, int2(0, 0)), min(p + 17, hi)));
+    float r = 0.0;
+    if (n >= 64.0) r = 64.0;
+    else {
+        n = tether_span_power(tether_sparse_rect(max(p - 9, int2(0, 0)), min(p + 9, hi)));
+        if (n >= 32.0) r = 32.0;
+        else {
+            n = tether_span_power(tether_sparse_rect(max(p - 5, int2(0, 0)), min(p + 5, hi)));
+            if (n >= 16.0) r = 16.0;
+            else {
+                n = tether_span_power(tether_sparse_rect(max(p - 3, int2(0, 0)), min(p + 3, hi)));
+                if (n >= 8.0) r = 8.0;
+                else {
+                    n = tether_span_power(tether_sparse_rect(max(p - 2, int2(0, 0)), min(p + 2, hi)));
+                    if (n >= 4.0) r = 4.0;
+                    else {
+                        n = tether_span_power(tether_sparse_rect(max(p - 1, int2(0, 0)), min(p + 1, hi)));
+                        r = n >= 2.0 ? 2.0 : n > 0.0 ? 1.0 : 0.0;
+                    }
+                }
+            }
+        }
+    }
+    tt_need_u[p] = r;
+}
+
+
+)";
+
 constexpr std::uint32_t kNoMotion = 0xFFFFu;  // (motion_channels_: no motion this frame)
 // Descriptor layout in the shader-visible heap.
 constexpr UINT kSrcSrv = 0;         // + slot * kTexCount + kind: shared textures
@@ -7562,10 +7583,7 @@ void Renderer::set_shader_cache(const std::wstring& dir) { g_shader_cache_dir = 
 std::vector<ShaderJob> shader_jobs() {
     std::vector<ShaderJob> jobs = {{kShaders, "cs_color", "cs_5_0"}, {kShaders, "cs_depth", "cs_5_0"}, {kShaders, "vs", "vs_5_0"},
                                    {kShaders, "ps", "ps_5_0"}};
-    for (const auto& k : kernels_of(kShadersX)) {
-        if (k == "cs_tether_max" || k == "cs_tether_span_pyramid") continue;  // (development: compiled only when explicitly enabled)
-        jobs.push_back({kShadersX, k, "cs_5_0"});
-    }
+    for (const auto& k : kernels_of(kShadersX)) jobs.push_back({kShadersX, k, "cs_5_0"});
     return jobs;
 }
 bool Renderer::bake_shaders(const std::wstring& file, std::string& report) {
@@ -8043,7 +8061,7 @@ bool Renderer::ensure_tether_span_pyramid_pipelines() {
     if (!device_ || !root_w_) return false;
     auto create = [&](const char* entry, ComPtr<ID3D12PipelineState>& pso) {
         std::string error;
-        auto code = compile(entry, "cs_5_0", error, kShadersX);
+        auto code = compile(entry, "cs_5_0", error, kShadersTether);
         if (!code) {
             shader_report_ += std::string("\noptional ") + entry + ": " + error;
             return false;
