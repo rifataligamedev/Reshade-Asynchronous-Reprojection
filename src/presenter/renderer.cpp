@@ -10215,7 +10215,6 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
             stamp(kPassWarpFieldEnd);
-            stamp(kPassWarpSolveStart);
             set_x_srv(kWSrv(kWTetherAB) + 22, kPTetherS);
             set_x_srv(kWSrv(kWTetherBA) + 22, kPTetherS);
             // (the far steps of the shipped passes where a tear needs them, the near ones of the 8 x 2, 4 x 3 schedule elsewhere)
@@ -10228,6 +10227,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 in_a = !in_a;
             }
         }
+        stamp(kPassWarpSolveStart);
         if (!adapt)
             for (int step = tether_first_; step >= last_step; step /= 2) passes += iters_at(step);
         const int passes_all = adapt ? 5 : passes;
