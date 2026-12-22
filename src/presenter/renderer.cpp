@@ -4645,19 +4645,11 @@ float tether_sparse_rect(int2 lo, int2 hi) {
     const uint level = uint(firstbithigh(min(extent.x, extent.y)));
     const int side = 1 << level;
     const int2 last = hi - int2(side - 1, side - 1);
-    int xs[3], ys[3];
+    int xs[2], ys[2];
     int nx = 1, ny = 1;
     xs[0] = lo.x; ys[0] = lo.y;
-    if (last.x != lo.x) {
-        const int mid = lo.x + side;
-        if (mid < last.x) xs[nx++] = mid;
-        xs[nx++] = last.x;
-    }
-    if (last.y != lo.y) {
-        const int mid = lo.y + side;
-        if (mid < last.y) ys[ny++] = mid;
-        ys[ny++] = last.y;
-    }
+    if (last.x != lo.x) xs[nx++] = last.x;
+    if (last.y != lo.y) ys[ny++] = last.y;
     float v = 0.0;
     [loop] for (int y = 0; y < ny; ++y)
         [loop] for (int x = 0; x < nx; ++x)
