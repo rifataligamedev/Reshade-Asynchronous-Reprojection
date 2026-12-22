@@ -10170,7 +10170,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 set_x_uav(kWUav(kWTetherSpan) + 0, kPTetherS);
                 set_x_uav(kWUav(kWTetherSpan) + 1, kPTetherS);
                 transition(private_[kPTetherS], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                w_dispatch(cs_tether_span_pyramid_.Get(), &c, wc, kWTetherSpan, tw, th);
+                w_dispatch(cs_tether_span_pyramid_.Get(), &c, wc, kWTetherSpan, (tw + 7) / 8, (th + 7) / 8);
                 transition(private_[kPTetherS], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             } else {
                 set_x_srv(kWSrv(kWTetherSpan) + 22, kPTetherN);
