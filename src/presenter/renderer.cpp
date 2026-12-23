@@ -10775,6 +10775,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
     // the camera homography exactly and avoid the six-step per-pixel search.
     if (reflex_fast_gather_ && reflex_gather_ptr_ && no_depth && !mask && !remembered && !fill && !stretched && !own_motion && !gen &&
         !layer && !soft_edge && edge_dither_ && !warp_paths_ && !in_paths_ && !(c.flags & 1u) &&
+        !(c.flags & 4096u) && !seek &&  // the lean/list path takes precedence over the compact gather
         !(static_cast<std::uint32_t>(c.threshold + 0.5f) & 8192u) &&
         tether_field == kPCount && input_to_target == nullptr) {
         float inv[9];
