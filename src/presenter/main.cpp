@@ -3123,7 +3123,7 @@ void render_thread() {
                 const bool reflex_gather_recorded = !unmoved && warped && renderer.reflex_gather_recorded();
                 late_gather_reservation_ready = reflex_gather_recorded && settings.reflex_late_camera &&
                                                 settings.reflex_fast_gather && settings.auto_prediction == 5 &&
-                                                own_engine && !settings.invert_warp;
+                                                own_engine && !settings.invert_warp && late_edge_ready;
                 // Reflex-style late latch: the command list is recorded but not submitted yet. Re-predict from
                 // newer raw input, then overwrite this frame's mapped matrix slot before finish_frame submits it.
                 // Keep the original prediction if it would exceed Auto 5's edge budget or leave the small-turn path.
