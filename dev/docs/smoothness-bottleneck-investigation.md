@@ -60,7 +60,7 @@ These are clues for interpreting a capture, not a current ranking. In particular
 - The scheduler tracks rolling P99 timings for warp and intake pieces and records late-present behaviour.
 - The presenter logs GPU-ready timing percentiles used by its adaptive present-lead controller, and only sheds estimator work when measured GPU completion approaches the actual deadline budget.
 - The optional `FW_PROFILE` mode timestamps every shader dispatch but waits on submitted work and prints at exit. That synchronization changes the workload, so it is useful for locating a suspicious shader, **not** for judging normal frame pacing or total performance.
-- The ordinary per-pass reports are averages over a reporting window; they are not per-stage P95/P99 distributions. Use the scheduler's deadline/upper-tail telemetry for pacing conclusions rather than treating stage averages as proof that no spikes occur.
+- Major intake and refresh-warp passes report both average GPU time and rolling per-pass P95/P99 samples. Each pass retains up to 128 recent samples; the presenter drains and reports them with its normal diagnostics interval. Use these tails alongside the separate end-to-end deadline measurements: per-pass tails identify expensive stages, while deadline timing captures CPU preparation, GPU queue wait, and total XPAR execution against the planned wake-up.
 
 ## Explicit non-priorities
 
@@ -70,6 +70,6 @@ These are clues for interpreting a capture, not a current ranking. In particular
 
 ## Step 2 conclusion
 
-The next engineering target is the **camera estimator's trained CPU cost**, because it is the only current, reproducible benchmark failure. The most promising refresh-critical GPU target to validate next is the **continuous-warp tether solve**, based on prior in-game measurements and its existing isolated timestamp markers. GPU scheduling/queue contention is the next diagnostic branch if the current stage averages are low but GPU-ready tails or late presents remain high.
+The next engineering target is **current-build GPU execution and presentation timing**, not another round of camera-estimator micro-optimization. The estimator's longer Windows CI benchmark now passes its unchanged 1.5 ms CPU target (latest result: 1.375 ms/frame); this remains a synthetic CPU benchmark, not a game/GPU measurement. Use current per-pass P95/P99 timings to rank refresh-warp and intake costs, and use the deadline breakdown (CPU wake-to-submit, GPU queue wait, GPU execution, total ready P95/P99, and missed-refresh counts) to determine whether smoothness is limited by XPAR execution, GPU contention, or presentation timing. The continuous-warp tether solve remains a candidate only if current measurements show it is still expensive.
 
 The remaining limitation is specific: without a current-build capture on the target GPU, no honest investigation can say which GPU stage is the user's largest real-world bottleneck. This limitation is documented rather than filled with a guess.
