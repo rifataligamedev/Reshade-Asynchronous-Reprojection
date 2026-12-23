@@ -244,9 +244,13 @@ public:
         const bool follow_zoom = following_game_ && prev_fov_ > 0;
         // Distant pixels carry rotation almost only (translation parallax falls off with distance):
         // use the farther half of the valid samples.
-        std::vector<float> depths;
+        // Reuse per-instance work buffers: update runs once per game frame, so repeated
+        // allocation/free of these sample arrays adds avoidable CPU cost and allocator jitter.
+        auto& depths = depth_scratch_;
+        depths.clear();
         for (const auto& p : all) if (p.valid > 0.5f) depths.push_back(p.depth);
-        std::vector<MotionSample> distant;
+        auto& distant = distant_scratch_;
+        distant.clear();
         if (depths.size() >= 32) {
             std::nth_element(depths.begin(), depths.begin() + depths.size() / 2, depths.end());
             const float median = depths[depths.size() / 2];
@@ -261,13 +265,16 @@ public:
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             double e = fit_rotation(distant, w, h, f, omega, fp, 3);  // coarse rotation fit; the final fit keeps its full iteration budget
             // Reject samples the rotation does not explain (moving objects, near geometry), then refit.
-            std::vector<double> errs;
+            auto& errs = error_scratch_;
+            errs.clear();
             const M3 R = rotation(omega);
             for (const auto& p : distant) errs.push_back(sample_error(p, R, w, h, f, fp));
-            std::vector<double> sorted = errs;
+            auto& sorted = sorted_error_scratch_;
+            sorted.assign(errs.begin(), errs.end());
             std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
             const double limit = std::max(1.0, 3.0 * sorted[sorted.size() / 2]);
-            std::vector<MotionSample> inliers;
+            auto& inliers = inlier_scratch_;
+            inliers.clear();
             for (std::size_t i = 0; i < distant.size(); ++i) if (errs[i] <= limit) inliers.push_back(distant[i]);
             if (inliers.size() >= 16) e = fit_rotation(inliers, w, h, f, omega, fp, 3);
             ok = std::isfinite(e) && std::sqrt(e) < acceptable(distant);
@@ -293,7 +300,8 @@ public:
         if (ok && consensus) {
             // The move, from all samples: starting from the turn, the samples within a limit of the model are
             // fitted (turn and move together) while the limit comes down to kAgree; kept when enough agree.
-            std::vector<MotionSample> valid;
+            auto& valid = valid_scratch_;
+            valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
             valid = without_carried(valid);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
@@ -321,13 +329,15 @@ public:
             }
             if (agree >= 32 && agree * 4 >= valid.size()) { omega = o; T = t; }
         } else if (ok) {
-            std::vector<MotionSample> valid;
+            auto& valid = valid_scratch_;
+            valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
             valid = without_carried(valid);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
             double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
-            std::vector<double> errs;
+            auto& errs = error_scratch_;
+            errs.clear();
             const M3 R0 = rotation(o);
             for (const auto& p : valid) {
                 const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f;
@@ -337,10 +347,12 @@ public:
                 const double ey = h * 0.5 - fp * (c[1] + t[1] * p.depth) / qz - (p.y + p.my);
                 errs.push_back(std::sqrt(ex * ex + ey * ey));
             }
-            std::vector<double> sorted = errs;
+            auto& sorted = sorted_error_scratch_;
+            sorted.assign(errs.begin(), errs.end());
             std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
             const double limit = std::max(1.0, 3.0 * sorted[sorted.size() / 2]);
-            std::vector<MotionSample> inliers;
+            auto& inliers = inlier_scratch_;
+            inliers.clear();
             for (std::size_t i = 0; i < valid.size(); ++i) if (errs[i] <= limit) inliers.push_back(valid[i]);
             if (inliers.size() >= 32) e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
             if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
@@ -621,7 +633,8 @@ private:
         // (some nine hundred samples are plenty to tell one field of view from another)
         std::vector<MotionSample> some;
         {
-            std::vector<MotionSample> valid;
+            auto& valid = valid_scratch_;
+            valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
             valid = without_carried(valid);
             const std::size_t step = std::max<std::size_t>(1, valid.size() / 900);
@@ -872,6 +885,11 @@ private:
     std::uint64_t frames_ = 0, rejected_ = 0, consensus_ = 0, samples_ = 0, samples_valid_ = 0;
     std::uint64_t locked_frames_ = 0, locked_rejected_ = 0;
     bool last_rejected_ = false;
+
+    // Retain capacity between frames so steady-state updates reuse their sample/median arrays.
+    std::vector<float> depth_scratch_;
+    std::vector<MotionSample> distant_scratch_, inlier_scratch_, valid_scratch_;
+    std::vector<double> error_scratch_, sorted_error_scratch_;
 };
 
 }  // namespace fw
