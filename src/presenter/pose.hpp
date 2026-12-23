@@ -24,6 +24,17 @@
 
 namespace fw {
 
+// Auto 5 limits forward camera-time movement to 0.25 ms per refresh. When the optional
+// late-camera path is enabled, reserve half of that allowance for the fresher second sample.
+constexpr double kAuto5ForwardSlewSeconds = 0.25e-3;
+constexpr double kAuto5LateCameraReserveSeconds = 0.125e-3;
+constexpr double auto5_forward_slew_cap(bool reserve_late_camera) {
+    return reserve_late_camera ? kAuto5ForwardSlewSeconds - kAuto5LateCameraReserveSeconds : kAuto5ForwardSlewSeconds;
+}
+inline double auto5_late_slew_remaining(double early_step) {
+    return early_step >= 0.0 ? std::max(0.0, kAuto5ForwardSlewSeconds - early_step) : 0.0;
+}
+
 struct Vec3 {
     double x = 0, y = 0, z = 0;
 };

@@ -75,18 +75,3 @@ jobs:
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: |
           & .\\build\\Release\\pose_tests.exe
-
-      # The build and focused tests above already ran. Package their exact outputs
-      # without rebuilding or rerunning the test suite.
-      - name: Package consolidated XPAR build
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\\package.ps1 -SkipBuild -SkipTests
-
-      - name: Upload consolidated XPAR package
-        uses: actions/upload-artifact@v4
-        with:
-          name: XPAR-consolidated-${{ github.sha }}
-          path: |
-            dist/FrameWarp-*.zip
-            dist/FrameWarp-*.zip.sha256
-          if-no-files-found: error
-          retention-days: 14

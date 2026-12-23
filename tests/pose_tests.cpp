@@ -786,7 +786,30 @@ static void fit_unsmoothed_camera(int input_case = 0, bool spread = true) {
     }
 }
 
+static void late_camera_slew_reservation() {
+    constexpr double eps = 1e-12;
+    EXPECT(std::fabs(auto5_forward_slew_cap(false) - 0.25e-3) < eps,
+           "the normal Auto 5 forward slew limit remains 0.25 ms");
+    EXPECT(std::fabs(auto5_forward_slew_cap(true) - 0.125e-3) < eps,
+           "late-camera mode reserves 0.125 ms for its second sample");
+
+    for (double requested : {-1.0e-3, 0.0, 0.05e-3, 0.125e-3, 0.2e-3, 0.25e-3, 1.0e-3}) {
+        const double early = std::clamp(requested, -0.6e-3, auto5_forward_slew_cap(true));
+        const double late_room = auto5_late_slew_remaining(early);
+        const double late = std::min(0.003, late_room);
+        EXPECT(early + late <= kAuto5ForwardSlewSeconds + eps,
+               "early plus late camera movement stays within 0.25 ms (requested %.3f ms, got %.3f ms)",
+               requested * 1000.0, (early + late) * 1000.0);
+        if (requested >= 0.25e-3)
+            EXPECT(std::fabs(early + late - 0.25e-3) < eps,
+                   "the second sample can use the reserved allowance when enough time elapsed");
+    }
+    EXPECT(auto5_late_slew_remaining(-0.1e-3) == 0.0,
+           "a backwards correction does not create a late forward allowance");
+}
+
 int main() {
+    late_camera_slew_reservation();
     position_across_skipped_frames();
     frame_clock_tests();
     input_paced_tests();

@@ -2898,10 +2898,13 @@ void render_thread() {
                     }
                     allowed = lo;
                 }
+                const bool reserve_late_camera = own_engine && settings.reflex_late_camera && settings.reflex_fast_gather &&
+                                                 !settings.invert_warp;
                 const double previous_ahead = now_ahead;
-                now_ahead = std::clamp(now_ahead + std::clamp(allowed - now_ahead, -0.6e-3, 0.25e-3), 0.0, ahead);
+                now_ahead = std::clamp(now_ahead + std::clamp(allowed - now_ahead, -0.6e-3,
+                                                              auto5_forward_slew_cap(reserve_late_camera)), 0.0, ahead);
                 const double base_step = now_ahead - previous_ahead;
-                late_slew_remaining = base_step >= 0.0 ? std::max(0.0, 0.25e-3 - base_step) : 0.0;
+                late_slew_remaining = auto5_late_slew_remaining(base_step);
                 if (now_ahead > 0) p = g_app.model.predict(t_camera + now_ahead);
             } else if (settings.auto_prediction == 6) {
                 // Lowest latency without edge fill: the latest camera time whose view stays between the game's last two
@@ -3112,15 +3115,17 @@ void render_thread() {
                     const double sample_wall = now_seconds();
                     if (stats.since == 0.0) stats.since = sample_wall;
                     ++stats.eligible;
+                    // Count packets on every eligible frame, including frames where Auto 5 used the
+                    // entire allowance. Otherwise the telemetry hides the exact starvation case.
+                    const int late_input_packets = drain_foreground_mouse();
+                    stats.late_input_packets += static_cast<std::uint64_t>(late_input_packets);
+                    if (late_input_packets > 0) ++stats.frames_with_late_input;
                     const double elapsed = std::clamp(sample_wall - camera_sample_wall, 0.0, 0.003);
                     const double late_step = std::min(elapsed, late_slew_remaining);  // stay within Auto 5's existing +0.25 ms/refresh slew
                     const double late_time = std::min(t_camera + now_ahead + late_step, late_max_time);
                     if (late_slew_remaining <= 1e-6) ++stats.no_budget;
                     else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
                     else {
-                        const int late_input_packets = drain_foreground_mouse();
-                        stats.late_input_packets += static_cast<std::uint64_t>(late_input_packets);
-                        if (late_input_packets > 0) ++stats.frames_with_late_input;
                         Prediction late = g_app.model.predict(late_time);
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
