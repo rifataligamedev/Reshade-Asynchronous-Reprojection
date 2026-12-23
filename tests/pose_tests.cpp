@@ -288,9 +288,9 @@ static void background_batch_loses_fast_flick_timing() {
     for (int i = 1; i <= 4; ++i) direct.mouse.add(i * 0.001, 3, 0);
     // The helper sees the combined movement only when Windows delivers the batch.
     batched.mouse.add(0.008, 12, 0);
-    const double direct_at_4ms = direct.mouse.counts(0.0, 0.004);
-    const double batch_at_4ms = batched.mouse.counts(0.0, 0.004);
-    const double batch_at_8ms = batched.mouse.counts(0.0, 0.008);
+    const double direct_at_4ms = direct.mouse.counts(0, 0.0, 0.004);
+    const double batch_at_4ms = batched.mouse.counts(0, 0.0, 0.004);
+    const double batch_at_8ms = batched.mouse.counts(0, 0.0, 0.008);
     std::printf("  background mouse batch: 4 ms flick %.0f counts direct vs %.0f batched; at 8 ms %.0f batched\n",
                 direct_at_4ms, batch_at_4ms, batch_at_8ms);
     EXPECT(direct_at_4ms == 12.0, "direct input preserves the completed 4 ms flick");
@@ -304,11 +304,11 @@ static void background_batch_loses_fast_flick_timing() {
     reversal_batch.mouse.set_spread(true);
     for (int i = 1; i <= 4; ++i) reversal_direct.mouse.add(i * 0.001, 3, 0);
     for (int i = 5; i <= 8; ++i) reversal_direct.mouse.add(i * 0.001, -3, 0);
-    EXPECT(reversal_direct.mouse.counts(0.0, 0.004) == 12.0,
+    EXPECT(reversal_direct.mouse.counts(0, 0.0, 0.004) == 12.0,
            "the direct stream preserves the first half of the flick/reversal");
-    EXPECT(reversal_direct.mouse.counts(0.0, 0.008) == 0.0,
+    EXPECT(reversal_direct.mouse.counts(0, 0.0, 0.008) == 0.0,
            "the direct stream records the reversal and returns to zero");
-    EXPECT(reversal_batch.mouse.counts(0.0, 0.008) == 0.0,
+    EXPECT(reversal_batch.mouse.counts(0, 0.0, 0.008) == 0.0,
            "the merged zero-delta batch loses the entire flick/reversal");
 }
 
