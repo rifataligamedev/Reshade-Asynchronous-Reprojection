@@ -3765,6 +3765,7 @@ Texture2D<uint> ow_out_tiles_t : register(t10); // (ow_dev 16: the HUD layer's 8
 Texture2D<float4> ow_layer_t : register(t11);  // sight reticles: the layer on the glass (cs_ret_layer)
 Texture2D<uint> ow_claims_t : register(t12);   // forward splat: the claims on the displayed spots (cs_warp_claim)
 Texture2D<float2> ow_memz_t : register(t13);   // background memory's depth (flag 64), and where its content lies (see mem_off)
+StructuredBuffer<float4> ow_late_gather_t : register(t31);  // per-frame inverse homography, updated before queue submission
 // How much the layer covers the glass at a spot: 0 up to faint glow, 1 on the reticle itself.
 float ow_cover(float4 l) { return saturate((max(max(l.r, l.g), l.b) - 0.03) / 0.2); }
 RWTexture2D<float4> ow_out_u : register(u0);
@@ -5820,9 +5821,13 @@ R"FWCHUNK(ow_path = 0;
     if (any(id.xy >= out_size)) return;
     const float2 uv = (float2(id.xy) + 0.5) / float2(out_size);
     const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    const float x = ndc.x * wh0.x + ndc.y * wh0.w + wh1.z;
-    const float y = ndc.x * wh0.y + ndc.y * wh1.x + wh1.w;
-    const float w = ndc.x * wh0.z + ndc.y * wh1.y + wh2.x;
+    const uint base = uint(wproj.w);
+    const float4 r0 = ow_late_gather_t[base + 0];
+    const float4 r1 = ow_late_gather_t[base + 1];
+    const float4 r2 = ow_late_gather_t[base + 2];
+    const float x = ndc.x * r0.x + ndc.y * r1.x + r2.x;
+    const float y = ndc.x * r0.y + ndc.y * r1.y + r2.y;
+    const float w = ndc.x * r0.z + ndc.y * r1.z + r2.z;
     float4 c = ow_color_t.Load(int3(id.xy, 0));
     if (w > 1e-6) {
         const float2 src = float2(x / w * 0.5 + 0.5, 0.5 - y / w * 0.5);
@@ -8134,6 +8139,25 @@ bool Renderer::create_pipelines(std::string& error) {
                 g_profile.name(cs_own_warp_gather_.Get(), "cs_own_warp_gather");
         }
     }
+    // Persistently mapped, per-frame slots. begin() waits for this allocator's fence before reusing its slot.
+    if (cs_own_warp_gather_) {
+        D3D12_HEAP_PROPERTIES uh{}; uh.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_RESOURCE_DESC mb{};
+        mb.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; mb.Width = UINT64(kRing) * 256; mb.Height = 1;
+        mb.DepthOrArraySize = 1; mb.MipLevels = 1; mb.SampleDesc.Count = 1; mb.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (SUCCEEDED(device_->CreateCommittedResource(&uh, D3D12_HEAP_FLAG_NONE, &mb, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                       nullptr, IID_PPV_ARGS(&reflex_gather_buf_)))) {
+            D3D12_RANGE no_read{0, 0};
+            if (SUCCEEDED(reflex_gather_buf_->Map(0, &no_read, reinterpret_cast<void**>(&reflex_gather_ptr_)))) {
+                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+                sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                sd.Buffer.FirstElement = 0; sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
+                device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
+                                                   cpu(note_desc(kWSrv(kWWarp) + 31, reflex_gather_buf_.Get())));
+            }
+        }
+    }
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2 * 16; bd.Height = 1;
     bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -10033,8 +10057,48 @@ bool Renderer::detect_hud_from_scene(const XConstants& base, bool fill, PrivateI
     return true;
 }
 
+static bool make_reflex_gather_inverse(const float* m, float out[9]) {
+    if (!m) return false;
+    const double scale = std::max(1.0, std::max(std::fabs(double(m[0])),
+                              std::max(std::fabs(double(m[5])), std::fabs(double(m[15])))));
+    if (std::fabs(double(m[8])) > 1e-6 * scale ||
+        std::fabs(double(m[9])) > 1e-6 * scale ||
+        std::fabs(double(m[11])) > 1e-6 * scale) return false;
+    const double h[9] = {double(m[0]), double(m[1]), double(m[3]),
+                         double(m[4]), double(m[5]), double(m[7]),
+                         double(m[12]), double(m[13]), double(m[15])};
+    const double det = h[0] * (h[4] * h[8] - h[5] * h[7]) -
+                       h[1] * (h[3] * h[8] - h[5] * h[6]) +
+                       h[2] * (h[3] * h[7] - h[4] * h[6]);
+    if (!std::isfinite(det) || std::fabs(det) <= 1e-12) return false;
+    const double inv[9] = {
+        (h[4] * h[8] - h[5] * h[7]) / det, (h[2] * h[7] - h[1] * h[8]) / det, (h[1] * h[5] - h[2] * h[4]) / det,
+        (h[5] * h[6] - h[3] * h[8]) / det, (h[0] * h[8] - h[2] * h[6]) / det, (h[2] * h[3] - h[0] * h[5]) / det,
+        (h[3] * h[7] - h[4] * h[6]) / det, (h[1] * h[6] - h[0] * h[7]) / det, (h[0] * h[4] - h[1] * h[3]) / det};
+    const double sample[5][2] = {{0.0, 0.0}, {-1.0, 0.0}, {1.0, 0.0}, {0.0, -1.0}, {0.0, 1.0}};
+    double centre_shift = 0.0, edge_shift = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        const double x = sample[i][0], y = sample[i][1];
+        const double tx = x * h[0] + y * h[3] + h[6];
+        const double ty = x * h[1] + y * h[4] + h[7];
+        const double tw = x * h[2] + y * h[5] + h[8];
+        if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tw) || tw <= 1e-6) return false;
+        const double shift = 0.5 * std::hypot(tx / tw - x, ty / tw - y);
+        if (!std::isfinite(shift)) return false;
+        if (i == 0) centre_shift = shift;
+        else edge_shift = std::max(edge_shift, shift);
+    }
+    if (centre_shift > 0.018 || edge_shift > 0.04) return false;
+    for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(inv[i])) return false;
+        out[i] = static_cast<float>(inv[i]);
+    }
+    return true;
+}
+
 bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_mask, const float source_to_target[16], bool depth_inverted,
                         bool memory, int generated, bool soft_edge, const float* input_to_target) {
+    reflex_gather_recorded_ = false;
     // (a capture pending - set_paths_capture: the same warp first with its paths, kept in kPPaths; the same textures bound
     // both times, so the descriptors the first one's dispatches read are the second's too)
     if (paths_capture_ && !in_paths_ && private_[kPOutput].texture) {
@@ -10697,42 +10761,22 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
     // depth-aware splatting, z-priority claims, masks and edge handling; those paths remain untouched.
     // This opt-in analogue is narrower: pure turns with no mask/tether/mover/history work can invert
     // the camera homography exactly and avoid the six-step per-pixel search.
-    if (reflex_fast_gather_ && no_depth && !mask && !remembered && !fill && !stretched && !own_motion && !gen &&
+    if (reflex_fast_gather_ && reflex_gather_ptr_ && no_depth && !mask && !remembered && !fill && !stretched && !own_motion && !gen &&
         !layer && !soft_edge && edge_dither_ && !warp_paths_ && !in_paths_ && !(c.flags & 1u) &&
         !(static_cast<std::uint32_t>(c.threshold + 0.5f) & 8192u) &&
         tether_field == kPCount && input_to_target == nullptr) {
-        const double h[9] = {double(m[0]), double(m[1]), double(m[3]),
-                             double(m[4]), double(m[5]), double(m[7]),
-                             double(m[12]), double(m[13]), double(m[15])};
-        const double det = h[0] * (h[4] * h[8] - h[5] * h[7]) -
-                           h[1] * (h[3] * h[8] - h[5] * h[6]) +
-                           h[2] * (h[3] * h[7] - h[4] * h[6]);
-        if (std::isfinite(det) && std::fabs(det) > 1e-12) {
-            const double inv[9] = {
-                (h[4] * h[8] - h[5] * h[7]) / det, (h[2] * h[7] - h[1] * h[8]) / det, (h[1] * h[5] - h[2] * h[4]) / det,
-                (h[5] * h[6] - h[3] * h[8]) / det, (h[0] * h[8] - h[2] * h[6]) / det, (h[2] * h[3] - h[0] * h[5]) / det,
-                (h[3] * h[7] - h[4] * h[6]) / det, (h[1] * h[6] - h[0] * h[7]) / det, (h[0] * h[4] - h[1] * h[3]) / det};
-            // Keep the fast path to a small turn: centre displacement <= ~2 degrees at a 90-degree
-            // horizontal FOV, with a loose edge guard so the projective mapping stays well behaved.
-            const double sample[5][2] = {{0.0, 0.0}, {-1.0, 0.0}, {1.0, 0.0}, {0.0, -1.0}, {0.0, 1.0}};
-            double centre_shift = 0.0, edge_shift = 0.0;
-            bool safe = true;
-            for (int i = 0; i < 5; ++i) {
-                const double x = sample[i][0], y = sample[i][1];
-                const double tx = x * h[0] + y * h[3] + h[6];
-                const double ty = x * h[1] + y * h[4] + h[7];
-                const double tw = x * h[2] + y * h[5] + h[8];
-                if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tw) || tw <= 1e-6) { safe = false; break; }
-                const double shift = 0.5 * std::hypot(tx / tw - x, ty / tw - y);
-                if (!std::isfinite(shift)) { safe = false; break; }
-                if (i == 0) centre_shift = shift;
-                else edge_shift = std::max(edge_shift, shift);
-            }
-            for (double v : inv) safe = safe && std::isfinite(v);
-            if (safe && centre_shift <= 0.018 && edge_shift <= 0.04) {
-                for (int i = 0; i < 9; ++i) wc[20 + i] = static_cast<float>(inv[i]);
-                c.flags |= 8u;  // reserved in the own-warp shader; means inverse-homography gather
-            }
+        float inv[9];
+        if (make_reflex_gather_inverse(m, inv)) {
+            const UINT slot = frame_index_ % kRing;
+            float* dst = reflex_gather_ptr_ + size_t(slot) * 64;
+            std::memset(dst, 0, 256);
+            dst[0] = inv[0]; dst[1] = inv[1]; dst[2] = inv[2];
+            dst[4] = inv[3]; dst[5] = inv[4]; dst[6] = inv[5];
+            dst[8] = inv[6]; dst[9] = inv[7]; dst[10] = inv[8];
+            wc[19] = float(slot * 16);  // StructuredBuffer<float4> base element, wproj.w
+            reflex_gather_slot_ = slot;
+            reflex_gather_recorded_ = true;
+            c.flags |= 8u;  // reserved in the own-warp shader; selects the compact inverse-homography kernel
         }
     }
     if (((c.flags & 4096) || seek) && warp_blocks_ && ensure_warp_list(ow, oh)) {
@@ -10814,6 +10858,19 @@ void Renderer::pass_stamp(IntakePass pass) {
     if (!log_stamps_ || !pass_stamps_ || !pass_readback_ || n >= kPassStamps) return;
     list_->EndQuery(pass_stamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * kPassStamps + n);
     pass_ids_[frame_index_][n++] = static_cast<std::uint8_t>(pass);
+}
+
+bool Renderer::update_reflex_gather_matrix(const float source_to_target[16]) {
+    if (!reflex_gather_recorded_ || !reflex_gather_ptr_ || reflex_gather_slot_ >= kRing) return false;
+    float inv[9];
+    if (!make_reflex_gather_inverse(source_to_target, inv)) return false;
+    float* dst = reflex_gather_ptr_ + size_t(reflex_gather_slot_) * 64;
+    std::memset(dst, 0, 256);
+    dst[0] = inv[0]; dst[1] = inv[1]; dst[2] = inv[2];
+    dst[4] = inv[3]; dst[5] = inv[4]; dst[6] = inv[5];
+    dst[8] = inv[6]; dst[9] = inv[7]; dst[10] = inv[8];
+    reflex_gather_recorded_ = false;
+    return true;
 }
 
 void Renderer::execute() {
