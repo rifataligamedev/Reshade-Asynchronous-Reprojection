@@ -120,31 +120,20 @@ public:
     static double fit_motion(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, V3& T, double fp = 0,
                              const V3* prior = nullptr, double prior_weight = 0, int max_iterations = 5) {
         if (fp <= 0) fp = f;
-        // Sample coordinates and targets are constant throughout this fit. Prepare them once
-        // rather than repeating divisions and pixel-coordinate additions in every GN iteration.
-        struct FitSample {
-            double x, y, depth, target_x, target_y;
-        };
-        std::vector<FitSample> samples;
-        samples.reserve(s.size());
-        for (const auto& p : s) {
-            if (p.valid < 0.5f) continue;
-            samples.push_back({(p.x - w * 0.5) / f, -(p.y - h * 0.5) / f, p.depth,
-                               p.x + p.mx, p.y + p.my});
-        }
         // Gauss-Newton with the exact Jacobian (one projection per sample and iteration). The rotation is
         // updated multiplicatively: R <- exp(delta) R, for which d(R c)/d(delta) = -[R c]x.
         M3 R = rotation(omega);
-        const int used = static_cast<int>(samples.size());
+        int used = 0;
         auto evaluate = [&](const M3& Rm, const V3& t, double A[6][6], double g[6]) {
-            double sum = 0;
-            for (const auto& p : samples) {
-                const V3 c = mul(Rm, V3{p.x, p.y, 1.0});
-                const double qx = c[0] + t[0] * p.depth, qy = c[1] + t[1] * p.depth;
-                const double qz = std::max(c[2] + t[2] * p.depth, 1e-6);
+            double sum = 0; int n = 0;
+            for (const auto& p : s) {
+                if (p.valid < 0.5f) continue;
+                const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f, d = p.depth;
+                const V3 c = mul(Rm, V3{X, Y, 1.0});
+                const double qx = c[0] + t[0] * d, qy = c[1] + t[1] * d, qz = std::max(c[2] + t[2] * d, 1e-6);
                 const double px = w * 0.5 + fp * qx / qz, py = h * 0.5 - fp * qy / qz;
-                const double r[2] = {px - p.target_x, py - p.target_y};
-                sum += r[0] * r[0] + r[1] * r[1];
+                const double r[2] = {px - (p.x + p.mx), py - (p.y + p.my)};
+                sum += r[0] * r[0] + r[1] * r[1]; ++n;
                 if (!A) continue;
                 // d(px, py)/dq
                 const double iz = 1.0 / qz;
@@ -154,7 +143,7 @@ public:
                 double J[2][6];
                 for (int a = 0; a < 2; ++a) {
                     for (int k = 0; k < 3; ++k) J[a][k] = dq[a][0] * sk[0][k] + dq[a][1] * sk[1][k] + dq[a][2] * sk[2][k];
-                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * p.depth;
+                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * d;
                 }
                 for (int a = 0; a < 2; ++a)
                     for (int i = 0; i < 6; ++i) {
@@ -162,7 +151,8 @@ public:
                         for (int j = i; j < 6; ++j) A[i][j] += J[a][i] * J[a][j];
                     }
             }
-            return used ? sum / used : 1e30;
+            used = n;
+            return n ? sum / n : 1e30;
         };
         double lambda = 0;
         auto prior_cost = [&](const V3& t) {
