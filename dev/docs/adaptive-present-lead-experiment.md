@@ -15,6 +15,19 @@ This can leave the presenter using an undersized lead during a sustained GPU-loa
 - Increase the upward slew limit from 0.03 to 0.08 ms per refresh (at 120 Hz, 9.6 ms/s), while retaining the 0.01 ms downward limit (1.2 ms/s).
 - Keep the existing late-present margin logic and manual present-lead setting. Automatic GPU-deadline work shedding is separate from this option: it now activates only after measured GPU-ready time approaches the actual wake-up-to-composition budget for two consecutive windows, then restores full estimator work after four clear windows.
 
+## Integrated deadline timing diagnostics
+
+The presenter now breaks each matched frame's wake-up-to-GPU-ready interval into:
+
+- **Wake to submit:** CPU-side scheduling and command recording after the planned wake-up.
+- **Queue wait:** from the command-list submission timestamp to the GPU's first timestamp, including prior GPU work ahead of XPAR.
+- **GPU execution:** from the first to the final timestamp in XPAR's refresh command list.
+- **Total ready:** wake-up to GPU completion, which remains the automatic lead controller's measurement.
+
+The breakdown is reported as P95 values (total ready also reports P99) over the matched timing window. It is diagnostic only and does not alter the controller. The submission QPC is captured immediately before ExecuteCommandLists, so the queue-wait interval cannot be shortened by taking the CPU timestamp after the GPU has already started.
+
+This separates three different causes of deadline pressure: CPU-side preparation, contention/backlog on the GPU queue, and XPAR's own execution time. The existing per-pass GPU timestamps still report average stage costs; PresentMon remains necessary to classify the actual Windows presentation mode and correlate XPAR's timing with display intervals.
+
 ## What must be measured
 
 Compare the established controller with the opt-in faster controller in the same consolidated build, under the same workloads, display mode, GPU clocks, and game settings. Include both steady load and abrupt load changes.
