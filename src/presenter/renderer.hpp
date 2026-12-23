@@ -776,7 +776,7 @@ private:
     void swap_shown(bool rotate = false);  // exchanges the two sets (and the per-texture descriptors); rotate: the three (three_sets_)
     void copy_shown_to_output();  // unwarped refresh with split queues (the shown frame as it is)
     ID3D12GraphicsCommandList* begin(int context);
-    void execute();  // closes and submits list_ on its context's queue (with the waits it needs)
+    void execute(std::int64_t* submit_qpc = nullptr);  // optional timestamp immediately before ExecuteCommandLists
     void signal();   // signals its context's fence for the frame slot
     void transition(Private& p, D3D12_RESOURCE_STATES to);
     // (seam_report: which context wrote each private_ texture with split queues, and the reads that crossed)
