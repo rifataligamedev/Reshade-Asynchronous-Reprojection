@@ -29,5 +29,5 @@ jobs:
       - name: Build add-on, presenter, shaders, and tests
         run: cmake --build build --config Release --parallel
 
-      - name: Run hardware-independent tests
+      - name: Run unit and available transport tests
         run: ctest --test-dir build -C Release --output-on-failure -E "^pipeline$"
