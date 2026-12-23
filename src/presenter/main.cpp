@@ -1407,7 +1407,13 @@ void render_thread() {
     // a small per-refresh step avoids a sudden camera-time shift.
     struct AutoLead {
         double lead_ms = 3.0, target_ms = 3.0, margin_ms = 0.75;
-        std::vector<double> ready;
+        // End-to-end ready time is split into CPU wake-to-submit, GPU queue wait,
+        // and GPU execution. These samples diagnose where deadline time is spent;
+        // they do not change the pacing controller's inputs.
+        std::vector<double> ready, cpu_submit, gpu_queue, gpu_exec;
+        double ready_p95_ms = -1.0, ready_p99_ms = -1.0;
+        double cpu_submit_p95_ms = -1.0, gpu_queue_p95_ms = -1.0, gpu_exec_p95_ms = -1.0;
+        std::uint32_t timing_samples = 0;
         int refreshes[8] = {}, matched = 0, late = 0, usual = -1;
         int late_logged = 0, matched_logged = 0, prev_r = -1;
         UINT prev_count = 0, stat_count = 0, stat_refresh = 0;
@@ -3346,7 +3352,14 @@ void render_thread() {
                 timing_seen = tm.submit;
                 for (const auto& pf : planned)
                     if (pf.submit == tm.submit && tm.gpu_end > pf.tick) {
-                        auto_lead.ready.push_back(double(tm.gpu_end - pf.tick) * 1000.0 / double(g_qpc_frequency));
+                        const double qpc_to_ms = 1000.0 / double(g_qpc_frequency);
+                        auto_lead.ready.push_back(double(tm.gpu_end - pf.tick) * qpc_to_ms);
+                        if (tm.submit >= pf.tick)
+                            auto_lead.cpu_submit.push_back(double(tm.submit - pf.tick) * qpc_to_ms);
+                        if (tm.gpu_start >= tm.submit)
+                            auto_lead.gpu_queue.push_back(double(tm.gpu_start - tm.submit) * qpc_to_ms);
+                        if (tm.gpu_end >= tm.gpu_start)
+                            auto_lead.gpu_exec.push_back(double(tm.gpu_end - tm.gpu_start) * qpc_to_ms);
                         break;
                     }
             }
@@ -3399,18 +3412,31 @@ void render_thread() {
                                                          : std::max(auto_lead.margin_ms - 0.05, 0.5);
                 // (the usual count only from a window that mostly agrees: one of mostly late frames would hide them)
                 if (auto_lead.usual < 0 || auto_lead.refreshes[mode] * 10 >= auto_lead.matched * 9) auto_lead.usual = mode;
-                double ready_percentile_ms = 0.0;
+                auto percentile_ms = [](std::vector<double>& values, std::size_t percentile) {
+                    if (values.size() < 60) return -1.0;
+                    const std::size_t k = std::min(values.size() - 1, values.size() * percentile / 100);
+                    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(k), values.end());
+                    return values[k];
+                };
+                double ready_percentile_ms = -1.0;
                 bool ready_percentile_valid = false;
                 if (auto_lead.ready.size() >= 60) {
-                    auto& v = auto_lead.ready;
-                    const std::size_t percentile = settings.adaptive_present_lead ? 95 : 99;
-                    const std::size_t k = std::min(v.size() - 1, v.size() * percentile / 100);
-                    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-                    ready_percentile_ms = v[k];
-                    ready_percentile_valid = true;
-                    auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
-                    v.clear();
+                    const std::size_t control_percentile = settings.adaptive_present_lead ? 95 : 99;
+                    ready_percentile_ms = percentile_ms(auto_lead.ready, control_percentile);
+                    auto_lead.ready_p95_ms = percentile_ms(auto_lead.ready, 95);
+                    auto_lead.ready_p99_ms = percentile_ms(auto_lead.ready, 99);
+                    auto_lead.cpu_submit_p95_ms = percentile_ms(auto_lead.cpu_submit, 95);
+                    auto_lead.gpu_queue_p95_ms = percentile_ms(auto_lead.gpu_queue, 95);
+                    auto_lead.gpu_exec_p95_ms = percentile_ms(auto_lead.gpu_exec, 95);
+                    auto_lead.timing_samples = static_cast<std::uint32_t>(auto_lead.ready.size());
+                    ready_percentile_valid = ready_percentile_ms >= 0.0;
+                    if (ready_percentile_valid)
+                        auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
                 }
+                auto_lead.ready.clear();
+                auto_lead.cpu_submit.clear();
+                auto_lead.gpu_queue.clear();
+                auto_lead.gpu_exec.clear();
                 // Only shed motion-estimation work when measured GPU completion is consuming the actual
                 // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
                 // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
@@ -3670,6 +3696,12 @@ void render_thread() {
                              g_app.model.latency() * 1000.0, st.lat_behind_ms, st.lat_display_ms, st.lat_age_ms, lat_age.size(), st.present_lead_ms,
                              settings.present_lead_auto ? "automatic" : "manual", auto_lead.margin_ms, st.presents_queued, auto_lead.late_logged,
                              auto_lead.matched_logged, auto_lead.usual);
+                    if (auto_lead.timing_samples)
+                        logf("GPU deadline timing P95/P99 (ms, %u matched frames): wake-to-submit %.2f | queue wait %.2f | GPU execution %.2f | "
+                             "total ready %.2f/%.2f | lead %.2f, target %.2f",
+                             auto_lead.timing_samples, auto_lead.cpu_submit_p95_ms, auto_lead.gpu_queue_p95_ms,
+                             auto_lead.gpu_exec_p95_ms, auto_lead.ready_p95_ms, auto_lead.ready_p99_ms,
+                             auto_lead.lead_ms, auto_lead.target_ms);
                     {
                         const auto& hk = sh.hooks;
                         if (sh.settings.frame_cap && hk.cap_reflex) logf("prevent GPU queueing: standing aside, the game's NVIDIA Reflex is on");
