@@ -1659,14 +1659,58 @@ void draw_overlay(effect_runtime*) {
                  "feel more immediate. It needs the faster camera warp above and Auto latency set to "
                  "\"Newest camera input possible\". It only applies when the turn passes safety checks.");
 
-            if (!late_camera)
-                ImGui::TextDisabled("Late update is off.");
-            else if (!fast_gather)
-                ImGui::TextDisabled("Waiting: turn on Faster camera warp for small turns.");
-            else if (s.auto_prediction != 5)
-                ImGui::TextDisabled("Waiting: set Auto latency to \"Newest camera input possible\".");
+            if (alive) {
+                switch (p.reflex_late_camera_status) {
+                case fw::kLateCameraOff:
+                    ImGui::TextDisabled("Late update is off.");
+                    break;
+                case fw::kLateCameraNeedsFastGather:
+                    ImGui::TextDisabled("Waiting: turn on Faster camera warp for small turns.");
+                    break;
+                case fw::kLateCameraNeedsAuto5:
+                    ImGui::TextDisabled("Waiting: set Auto latency to \"Newest camera input possible\".");
+                    break;
+                case fw::kLateCameraNeedsOwnWarp:
+                    ImGui::TextDisabled("Unavailable on this warp path; use XPAR's own, non-inverted warp.");
+                    break;
+                case fw::kLateCameraWaitingForSafeTurn:
+                    ImGui::TextDisabled("Enabled; waiting for a small, safe camera turn. Normal warp is used meanwhile.");
+                    break;
+                case fw::kLateCameraQueued:
+                    ImGui::TextDisabled("Ready: late sample queued for this frame.");
+                    break;
+                case fw::kLateCameraUpdated:
+                    ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "Active: latest camera matrix updated before GPU submission.");
+                    break;
+                case fw::kLateCameraNoNewSample:
+                    ImGui::TextDisabled("Safe turn found; no newer input or camera time was available for this sample.");
+                    break;
+                case fw::kLateCameraEdgeRejected:
+                    ImGui::TextDisabled("Safe turn found; the newer camera exceeded the edge-safety limit.");
+                    break;
+                case fw::kLateCameraMatrixFailed:
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Late update could not write its camera matrix; original warp kept.");
+                    break;
+                default:
+                    ImGui::TextDisabled("Waiting for presenter status.");
+                    break;
+                }
+                if (p.reflex_fast_gather_active)
+                    ImGui::TextDisabled("Fast gather: used on the latest frame.");
+                else if (fast_gather)
+                    ImGui::TextDisabled("Fast gather: enabled; normal warp used on the latest frame.");
+            } else {
+                ImGui::TextDisabled("Runtime status appears when the presenter is running.");
+            }
+            const LONG mouse_capture = InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0);
+            if (fw::foreground_mouse_takeover_active())
+                ImGui::TextDisabled("Mouse capture: low-latency helper active (default).");
+            else if (mouse_capture == fw::kForegroundMouseActive)
+                ImGui::TextDisabled("Mouse capture: foreground observer fallback active.");
+            else if (mouse_capture == fw::kForegroundMouseStarting)
+                ImGui::TextDisabled("Mouse capture: starting.");
             else
-                ImGui::TextDisabled("Ready for eligible small turns; XPAR uses its normal path on other frames.");
+                ImGui::TextDisabled("Mouse capture: waiting for the game; foreground observer fallback is available.");
         }
         const bool auto_latency = s.auto_prediction != 0;
         if (auto_latency && shown_in_ui(kHiddenFromUi.auto_latency)) {
