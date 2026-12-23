@@ -134,6 +134,20 @@ jobs:
         run: |
           & .\\build\\Release\\pose_tests.exe
 
+      # Package the exact binaries that passed the focused CI build/tests above.
+      # Keep the install-ready folder and checksum as one downloadable CI artifact.
+      - name: Package consolidated gameplay build
+        run: ./tools/package.ps1 -SkipBuild -SkipTests
+
+      - name: Upload consolidated gameplay build
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameWarp-gameplay-${{ github.sha }}
+          path: |
+            dist/FrameWarp-*/
+            dist/FrameWarp-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
       - name: Show compiler cache statistics
         if: always()
         shell: pwsh
