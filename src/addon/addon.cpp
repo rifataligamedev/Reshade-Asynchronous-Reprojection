@@ -161,13 +161,14 @@ void ensure_foreground_mouse_hook() {
     g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, foreground_mouse_getmessage_hook, nullptr, target_tid);
     if (!hook) {
+        const DWORD error = GetLastError();
         const bool first_failure = g_foreground_mouse_failed_tid != target_tid;
         g_foreground_mouse_failed_tid = target_tid;
         g_foreground_mouse_retry_at = GetTickCount64() + 5000;
         if (first_failure) {
             char message[160];
             std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input hook unavailable on thread %lu (error %lu); using background input",
-                          target_tid, GetLastError());
+                          target_tid, error);
             fw::diag_log(reshade::log::level::info, message);
         }
         return;

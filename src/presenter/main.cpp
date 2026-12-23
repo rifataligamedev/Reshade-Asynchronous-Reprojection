@@ -3958,6 +3958,7 @@ void take_mouse_fallback(std::int64_t q, long dx, long dy) {
         if (g_mouse_foreground_mode) {
             g_app.model.mouse.set_spread(true);  // background listener batches again
             g_mouse_foreground_mode = false;
+            logf("foreground raw mouse stream ended; background input fallback resumed");
         }
         take_mouse(q, dx, dy);
     }
