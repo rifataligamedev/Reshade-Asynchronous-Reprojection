@@ -774,6 +774,7 @@ int main() {
     fit_unsmoothed_camera(1, false);
     prediction_is_accurate_and_continuous();
     prediction_handles_abrupt_reversal();
+    background_batch_loses_fast_flick_timing();
     input_turn_matches_camera();
     driving_keeps_gain();
     cursor_gate_blocks_mouse();
