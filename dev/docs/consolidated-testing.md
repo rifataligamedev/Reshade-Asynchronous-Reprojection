@@ -14,7 +14,7 @@ It is based on `performance-investigation` and carries forward the optional teth
 
 ## Command-recording overhead optimization
 
-The presenter now binds its shader-visible descriptor heap once after each command-list reset instead of redundantly rebinding the same heap in every compute dispatch. Compute root-signature binding is also cached per command list, including the texture-conversion path; the cache is invalidated after every command-list reset. The final presentation path still explicitly rebinds the presenter's heap after NGX, because NGX may have bound its own heap.
+The presenter now binds its shader-visible descriptor heap once after each command-list reset instead of redundantly rebinding the same heap in every compute dispatch. Compute root-signature and pipeline-state binding are also cached per command list, including the texture-conversion path; both caches are invalidated after every command-list reset. The final presentation path still explicitly rebinds the presenter's heap after NGX, because NGX may have bound its own heap, and invalidates the cached compute PSO after switching to the presentation PSO.
 
 These changes do not alter shader code, dispatch dimensions, resource transitions, or rendered output. They target CPU/driver command-recording overhead only. The expected benefit is fewer redundant D3D12 state-setting calls in dispatch-heavy frames; the size of the improvement has not yet been measured on hardware, so this is a source-level optimization rather than a claimed FPS or GPU-time gain.
 
