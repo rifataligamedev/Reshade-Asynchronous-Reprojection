@@ -26,7 +26,7 @@ The presenter now breaks each matched frame's wake-up-to-GPU-ready interval into
 
 The breakdown is reported as P95 values (total ready also reports P99) over the matched timing window. It is diagnostic only and does not alter the controller. The submission QPC is captured immediately before ExecuteCommandLists, so the queue-wait interval cannot be shortened by taking the CPU timestamp after the GPU has already started.
 
-This separates three different causes of deadline pressure: CPU-side preparation, contention/backlog on the GPU queue, and XPAR's own execution time. The existing per-pass GPU timestamps still report average stage costs; PresentMon remains necessary to classify the actual Windows presentation mode and correlate XPAR's timing with display intervals.
+This separates three different causes of deadline pressure: CPU-side preparation, contention/backlog on the GPU queue, and XPAR's own execution time. Per-pass GPU timestamps now report both average costs and rolling P95/P99 tails for the major intake and refresh-warp stages. PresentMon remains necessary to classify the actual Windows presentation mode and correlate XPAR's timing with display intervals.
 
 ## What must be measured
 
