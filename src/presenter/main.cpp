@@ -1469,6 +1469,7 @@ void render_thread() {
             settings.tether_fine_fast = 0;
             logf("fast three-pass tether solver unavailable; using the original five-pass solver");
         }
+        renderer.set_reflex_fast_gather(settings.reflex_fast_gather != 0);
         // (the memory guard: what it let go of stays off - see MemoryGuard)
         // (reprojection turned back on while the guard holds something back: a retry - everything back, checked again at once;
         // MemoryGuard::retry - VramRetryOnToggle=0 turns it off)
