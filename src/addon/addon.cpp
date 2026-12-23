@@ -360,6 +360,7 @@ constexpr Persisted kPersisted[] = {
     {"ExperimentalTetherSpanPyramid", &fw::Settings::tether_span_pyramid, nullptr},
     {"ExperimentalTetherFineFast", &fw::Settings::tether_fine_fast, nullptr},
     {"ExperimentalReflexFastGather", &fw::Settings::reflex_fast_gather, nullptr},
+    {"ExperimentalReflexLateCamera", &fw::Settings::reflex_late_camera, nullptr},
     {"EdgeLimit", nullptr, &fw::Settings::edge_limit_pct},
     {"EdgeUnlimited", &fw::Settings::edge_unlimited, nullptr},
     {"WarpEngine", &fw::Settings::warp_engine, nullptr},
@@ -1892,6 +1893,9 @@ void draw_overlay(effect_runtime*) {
         bool reflex_gather = s.reflex_fast_gather != 0;
         if (ImGui::Checkbox("Reflex-style fast gather (small turns)", &reflex_gather)) s.reflex_fast_gather = reflex_gather;
         hint("For small, pure camera turns, uses one exact inverse-projection lookup instead of iterative pixel searching. Automatically falls back when depth, masks, tethering, or other complex handling is needed. Experimental and off by default.");
+        bool reflex_late = s.reflex_late_camera != 0;
+        if (ImGui::Checkbox("Reflex-style late camera sample", &reflex_late)) s.reflex_late_camera = reflex_late;
+        hint("After recording a simple gather warp, re-predicts the camera from newer input and updates its GPU-visible matrix before submission. Currently limited to Auto prediction mode 5 and the fast-gather path. Experimental and off by default.");
         ImGui::TextDisabled("Changes apply while the game is running. These choices are remembered per game; all are off by default.");
     }
 
