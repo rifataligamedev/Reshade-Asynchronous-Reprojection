@@ -418,7 +418,7 @@ int main() {
         // per-thread CPU time for the estimator's compute-budget gate; retain wall time above
         // as a separate indication of end-to-end timing under runner load.
         if (cpu_ms >= 1.5)
-            std::printf("WARNING: estimator exceeded the 1.5 ms target on this runner (median %.3f ms); CI hard ceiling is 1.8 ms\\n", cpu_ms);
+            std::printf("WARNING: estimator exceeded the 1.5 ms target on this runner (median %.3f ms); CI hard ceiling is 1.8 ms\n", cpu_ms);
         EXPECT(cpu_ms >= 0 && cpu_ms < 1.8,
                "estimator thread CPU cost stays below the 1.8 ms CI ceiling (1.5 ms target; median %.3f ms)", cpu_ms);
     }

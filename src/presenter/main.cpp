@@ -1446,25 +1446,26 @@ void render_thread() {
 
     LONG64 foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
     bool foreground_mouse_announced = false;
-    auto drain_foreground_mouse = [&]() {
-        if (g_app.shadow || g_app.game_intake) return;
+    auto drain_foreground_mouse = [&]() -> int {
+        if (g_app.shadow || g_app.game_intake) return 0;
         if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
             const LONG64 current = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
             if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
                 foreground_mouse_read = current;
-                return;
+                return 0;
             }
         }
         std::unique_lock<std::mutex> source_lock(g_mouse_source_mutex, std::try_to_lock);
-        if (!source_lock.owns_lock()) return;
+        if (!source_lock.owns_lock()) return 0;
         if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
             foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
-            return;
+            return 0;
         }
         const LONG64 written = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
         if (written - foreground_mouse_read > static_cast<LONG64>(kForegroundMouseRingSize))
             foreground_mouse_read = written - static_cast<LONG64>(kForegroundMouseRingSize);
         int drained = 0;
+        int applied = 0;
         while (foreground_mouse_read < written && drained < 128) {
             const ForegroundMouseEvent e = sh.foreground_mouse.events[foreground_mouse_read % kForegroundMouseRingSize];
             if (sh.overlay_open) {
@@ -1479,6 +1480,7 @@ void render_thread() {
                 continue;
             }
             if (!g_app.model.mouse.try_add(seconds(e.qpc), e.dx, e.dy, false)) break;
+            ++applied;
             g_mouse_foreground_mode = true;
             if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", e.qpc, e.dx, e.dy);
             if (!foreground_mouse_announced) {
@@ -1488,6 +1490,7 @@ void render_thread() {
             ++foreground_mouse_read;
             ++drained;
         }
+        return applied;
     };
     while (g_app.running) {
         // (the swapchain frees a buffer only after a present: after a refresh with nothing new to show, none
@@ -3103,6 +3106,7 @@ void render_thread() {
                     struct LateStats {
                         double since = 0.0, advanced_ms = 0.0;
                         std::uint64_t eligible = 0, no_budget = 0, no_window = 0, edge_rejected = 0, matrix_failed = 0, updated = 0;
+                        std::uint64_t late_input_packets = 0, frames_with_late_input = 0;
                     };
                     static LateStats stats;
                     const double sample_wall = now_seconds();
@@ -3114,7 +3118,9 @@ void render_thread() {
                     if (late_slew_remaining <= 1e-6) ++stats.no_budget;
                     else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
                     else {
-                        drain_foreground_mouse();
+                        const int late_input_packets = drain_foreground_mouse();
+                        stats.late_input_packets += static_cast<std::uint64_t>(late_input_packets);
+                        if (late_input_packets > 0) ++stats.frames_with_late_input;
                         Prediction late = g_app.model.predict(late_time);
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
@@ -3134,11 +3140,12 @@ void render_thread() {
                         }
                     }
                     if (sample_wall - stats.since >= 5.0) {
-                        logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, edge rejected %llu, matrix update failed %llu",
+                        logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, late input packets %llu on %llu frames, edge rejected %llu, matrix update failed %llu",
                              sample_wall - stats.since, static_cast<unsigned long long>(stats.eligible),
                              static_cast<unsigned long long>(stats.updated),
                              stats.updated ? stats.advanced_ms / stats.updated : 0.0,
                              static_cast<unsigned long long>(stats.no_budget), static_cast<unsigned long long>(stats.no_window),
+                             static_cast<unsigned long long>(stats.late_input_packets), static_cast<unsigned long long>(stats.frames_with_late_input),
                              static_cast<unsigned long long>(stats.edge_rejected), static_cast<unsigned long long>(stats.matrix_failed));
                         stats = LateStats{};
                         stats.since = sample_wall;
