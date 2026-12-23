@@ -3181,8 +3181,10 @@ void render_thread() {
                             ++stats.fresh_input_effect_frames;
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
-                        if (!settings.edge_unlimited && (late_x > late_limit_x || late_y > late_limit_y)) ++stats.edge_rejected;
-                        else {
+                        if (!settings.edge_unlimited && (late_x > late_limit_x || late_y > late_limit_y)) {
+                            sh.presenter.reflex_late_camera_status = kLateCameraEdgeRejected;
+                            ++stats.edge_rejected;
+                        } else {
                             Mat4 late_m = clip_source_to_target(projection, view_matrix(source_basis, origin, z_sign),
                                                                  view_matrix(late.camera, origin, z_sign));
                             if (renderer.update_reflex_gather_matrix(late_m.data())) {
@@ -3200,8 +3202,7 @@ void render_thread() {
                             }
                         }
                     } else {
-                        sh.presenter.reflex_late_camera_status = late_input_packets > 0 || late_time > base_late_time + 1e-6
-                            ? kLateCameraEdgeRejected : kLateCameraNoNewSample;
+                        sh.presenter.reflex_late_camera_status = kLateCameraNoNewSample;
                     }
                     if (sample_wall - stats.since >= 5.0) {
                         logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, late input packets %llu on %llu frames, input component change %.3f mrad avg (%llu samples; fresh-input change %llu frames), edge rejected %llu, matrix update failed %llu",
