@@ -4166,18 +4166,6 @@ float2 ow_lands_raw(float2 s, float3 f) {
 // ends on whichever its steps happen to reach: neighbouring pixels can take different ones (doubled edges).
 bool ow_search(float2 uv, out float2 src) {
     src = uv;
-    // Reflex-inspired small-turn gather: the CPU supplies the inverse 2D homography for the
-    // depth-independent path. This replaces the iterative fixed-point search with one exact
-    // projective lookup. The host only enables it when masks, tethering, movers and history are absent.
-    if (flags & 8u) {
-        const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        const float x = ndc.x * wh0.x + ndc.y * wh0.w + wh1.z;
-        const float y = ndc.x * wh0.y + ndc.y * wh1.x + wh1.w;
-        const float w = ndc.x * wh0.z + ndc.y * wh1.y + wh2.x;
-        if (!(w > 1e-6)) return false;
-        src = float2(x / w * 0.5 + 0.5, 0.5 - y / w * 0.5);
-        return true;
-    }
     if ((flags & 65536) && wproj.w < 0) src -= ow_between_guess(uv);
     const int steps = (flags & 128) ? 12 : 6;
     [loop] for (int it = 0; it < steps; ++it) {
@@ -5824,6 +5812,28 @@ R"FWCHUNK(ow_path = 0;
     ow_why = 0;
     const bool valid = ow_find(uv, src);
     ow_finish(id.xy, uv, src, valid);
+}
+// Compact Reflex-inspired path for small, depth-independent turns. Unlike cs_own_warp this entry
+// does not pull the general hole/mask/history resolver into every thread: the host only dispatches
+// it when those features are not needed. It keeps the normal nearest/bilinear sampling and edge dither.
+[numthreads(16, 16, 1)] void cs_own_warp_gather(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= out_size)) return;
+    const float2 uv = (float2(id.xy) + 0.5) / float2(out_size);
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    const float x = ndc.x * wh0.x + ndc.y * wh0.w + wh1.z;
+    const float y = ndc.x * wh0.y + ndc.y * wh1.x + wh1.w;
+    const float w = ndc.x * wh0.z + ndc.y * wh1.y + wh2.x;
+    float4 c = ow_color_t.Load(int3(id.xy, 0));
+    if (w > 1e-6) {
+        const float2 src = float2(x / w * 0.5 + 0.5, 0.5 - y / w * 0.5);
+        const float2 half_px = 0.5 / float2(out_size);
+        if (all(src >= half_px) && all(src <= 1.0 - half_px)) {
+            c = ow_pick(src);
+            if ((flags & 16777216u) && !ow_dither_warped(id.xy, uv, src))
+                c = ow_color_t.Load(int3(id.xy, 0));
+        }
+    }
+    ow_store(id.xy, c.rgb);
 }
 // Forward splat, in two passes. The warp as one shader needs so many registers - for its rare cases: holes, the ring,
 // memory, soft edges, reticles - that the GPU runs few threads at a time and waits on every read (1.0 ms at 4K, where the
@@ -8110,6 +8120,18 @@ bool Renderer::create_pipelines(std::string& error) {
             xd.CS = {code->GetBufferPointer(), code->GetBufferSize()};
             if (SUCCEEDED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(&cs_tether_fine_fast_))))
                 g_profile.name(cs_tether_fine_fast_.Get(), "cs_tether_fine_fast");
+        }
+    }
+    // Optional compact Reflex-style gather: failure leaves the established warp available.
+    {
+        std::string optional_error;
+        auto code = compile("cs_own_warp_gather", "cs_5_0", optional_error, kShadersX.c_str());
+        if (code) {
+            D3D12_COMPUTE_PIPELINE_STATE_DESC xd{};
+            xd.pRootSignature = root_w_.Get();
+            xd.CS = {code->GetBufferPointer(), code->GetBufferSize()};
+            if (SUCCEEDED(device_->CreateComputePipelineState(&xd, IID_PPV_ARGS(&cs_own_warp_gather_))))
+                g_profile.name(cs_own_warp_gather_.Get(), "cs_own_warp_gather");
         }
     }
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -10733,6 +10755,8 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         w_dispatch_indirect(cs_own_warp_rest_.Get(), &c, wc, kWWarp, warp_args_.Get());
         std::swap(to_args.Transition.StateBefore, to_args.Transition.StateAfter);
         list_->ResourceBarrier(1, &to_args);
+    } else if (c.flags & 8u) {
+        w_dispatch(cs_own_warp_gather_.Get(), &c, wc, kWWarp, (ow + 15) / 16, (oh + 15) / 16);
     } else {
         w_dispatch(cs_own_warp_.Get(), &c, wc, kWWarp, (ow + 7) / 8, (oh + 7) / 8);
     }
