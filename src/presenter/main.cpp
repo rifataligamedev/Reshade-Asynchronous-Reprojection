@@ -2800,7 +2800,7 @@ void render_thread() {
             if (settings.auto_prediction != 7) zero_offset_set = false;
             g_app.model.set_position_clock(t_camera);
             Prediction p = g_app.model.predict(t_camera);
-            double late_max_time = 0.0, late_limit_x = 0.0, late_limit_y = 0.0, late_sx = 0.0, late_sy = 0.0;
+            double late_max_time = 0.0, late_limit_x = 0.0, late_limit_y = 0.0, late_sx = 0.0, late_sy = 0.0, late_slew_remaining = 0.0;
             bool late_edge_ready = false;
             // Camera as of now (Auto latency 5): Auto's camera moved forward to this moment, the mouse up to now
             // through the learned model - as far as the uncovered edge allows: no more of the screen than
@@ -2831,7 +2831,10 @@ void render_thread() {
                     }
                     allowed = lo;
                 }
+                const double previous_ahead = now_ahead;
                 now_ahead = std::clamp(now_ahead + std::clamp(allowed - now_ahead, -0.6e-3, 0.25e-3), 0.0, ahead);
+                const double base_step = now_ahead - previous_ahead;
+                late_slew_remaining = base_step >= 0.0 ? std::max(0.0, 0.25e-3 - base_step) : 0.0;
                 if (now_ahead > 0) p = g_app.model.predict(t_camera + now_ahead);
             } else if (settings.auto_prediction == 6) {
                 // Lowest latency without edge fill: the latest camera time whose view stays between the game's last two
@@ -3032,7 +3035,8 @@ void render_thread() {
                 if (!unmoved && warped && settings.reflex_late_camera && settings.reflex_fast_gather &&
                     settings.auto_prediction == 5 && !settings.invert_warp && late_edge_ready) {
                     const double elapsed = std::clamp(now_seconds() - camera_sample_wall, 0.0, 0.003);
-                    const double late_time = std::min(t_camera + now_ahead + elapsed, late_max_time);
+                    const double late_step = std::min(elapsed, late_slew_remaining);  // stay within Auto 5's existing +0.25 ms/refresh slew
+                    const double late_time = std::min(t_camera + now_ahead + late_step, late_max_time);
                     if (late_time > t_camera + now_ahead + 1e-6) {
                         Prediction late = g_app.model.predict(late_time);
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
