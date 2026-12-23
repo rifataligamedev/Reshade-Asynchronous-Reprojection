@@ -3090,12 +3090,14 @@ void render_thread() {
             } else {
                 warped = latewarp.evaluate(list, inputs, first_eval, view_matrix(p.camera, origin, z_sign),
                                            view_matrix(source_basis, origin, z_sign), projection);
-                // NGX may replace the command list's descriptor heap and compute state.
-                // Restore XPAR's bindings before tint_mask or any later presenter dispatch.
-                renderer.restore_compute_state_after_external_work();
             }
             if (warped) first_eval = false;
-            if (warped && settings.show_mask && inputs.no_warp_mask) renderer.tint_mask();
+            if (warped && settings.show_mask && inputs.no_warp_mask) {
+                // NGX may replace the command list's descriptor heap and compute state.
+                // Restore XPAR's bindings only when the mask diagnostic actually dispatches.
+                renderer.restore_compute_state_after_external_work();
+                renderer.tint_mask();
+            }
         }
         // Menus and loading screens often skip the game's usual frame (no DLSS call, no tags): when several
         // presents in a row bring no frame, step aside and let the game's own picture show.
