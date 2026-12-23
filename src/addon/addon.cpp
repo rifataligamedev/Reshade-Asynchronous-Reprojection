@@ -359,6 +359,7 @@ constexpr Persisted kPersisted[] = {
     {"ExperimentalAdaptivePresentLead", &fw::Settings::adaptive_present_lead, nullptr},
     {"ExperimentalTetherSpanPyramid", &fw::Settings::tether_span_pyramid, nullptr},
     {"ExperimentalTetherFineFast", &fw::Settings::tether_fine_fast, nullptr},
+    {"ExperimentalReflexFastGather", &fw::Settings::reflex_fast_gather, nullptr},
     {"EdgeLimit", nullptr, &fw::Settings::edge_limit_pct},
     {"EdgeUnlimited", &fw::Settings::edge_unlimited, nullptr},
     {"WarpEngine", &fw::Settings::warp_engine, nullptr},
@@ -1888,6 +1889,9 @@ void draw_overlay(effect_runtime*) {
         bool fast = s.tether_fine_fast != 0;
         if (ImGui::Checkbox("Fast tether solver (3 passes)", &fast)) s.tether_fine_fast = fast;
         hint("Uses three fine correction passes instead of five. May reduce GPU work, but can leave more motion error around difficult edges.");
+        bool reflex_gather = s.reflex_fast_gather != 0;
+        if (ImGui::Checkbox("Reflex-style fast gather (small turns)", &reflex_gather)) s.reflex_fast_gather = reflex_gather;
+        hint("For small, pure camera turns, uses one exact inverse-projection lookup instead of iterative pixel searching. Automatically falls back when depth, masks, tethering, or other complex handling is needed. Experimental and off by default.");
         ImGui::TextDisabled("Changes apply while the game is running. These choices are remembered per game; all are off by default.");
     }
 
