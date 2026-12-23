@@ -1,6 +1,6 @@
 # Pascal tether-solver experiment
 
-This branch contains an isolated, opt-in experiment for reducing the refresh-critical continuous-warp solver work.
+This experiment is integrated into `consolidated-testing` and is available as an opt-in setting in the XPAR menu under **Experimental Performance**.
 
 ## What changed
 
@@ -40,5 +40,6 @@ Use repeatable captures and compare several runs. Reject the experiment if it pr
 - Three-pass output-buffer selection and the four-block tile border checked by inspection; the final output area is exactly the 16×16 region each group owns.
 - The fast shader is a separate pipeline; the original five-pass shader remains unchanged.
 - Added separate GPU timestamp markers for the solver stage and included its average time in the presenter's existing "refresh warp GPU by pass" log.
-- Not built with MSVC/FXC, not run through D3D12, and not tested on Pascal hardware.
-- This is an experiment branch only; it is not enabled by default and must not be merged without build, GPU timing, and visual A/B validation.
+- The Windows CI build successfully compiled the presenter and baked the optional shader entry point. This verifies C++ and FXC shader compilation, not GPU execution.
+- The D3D12 end-to-end pipeline test has not been run, so actual GPU timing and image output remain unverified.
+- Not tested on Pascal hardware. The option remains off by default until GPU timing and visual A/B validation are available.
