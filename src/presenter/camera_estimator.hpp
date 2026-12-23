@@ -29,6 +29,10 @@ public:
         double sample_prep_ms = 0;
         double rotation_ms = 0;
         double translation_ms = 0;
+        double translation_initial_fit_ms = 0;
+        double translation_classification_ms = 0;
+        double translation_refit_ms = 0;
+        double translation_consensus_ms = 0;
         double finalize_ms = 0;
         double advance_ms = 0;
     };
@@ -328,6 +332,7 @@ public:
         const V3* prior = noisy && have_prev_move_ ? &prev_move_ : nullptr;
         V3 T{};
         if (ok && consensus) {
+            const auto consensus_start = timings ? Clock::now() : Clock::time_point{};
             // The move, from all samples: starting from the turn, the samples within a limit of the model are
             // fitted (turn and move together) while the limit comes down to kAgree; kept when enough agree.
             auto& valid = valid_scratch_;
@@ -358,6 +363,7 @@ public:
                 for (const auto& p : valid) if (error(p) <= kAgree) ++agree;
             }
             if (agree >= 32 && agree * 4 >= valid.size()) { omega = o; T = t; }
+            if (timings) timings->translation_consensus_ms += std::chrono::duration<double, std::milli>(Clock::now() - consensus_start).count();
         } else if (ok) {
             auto& valid = valid_scratch_;
             valid.clear();
@@ -365,7 +371,10 @@ public:
             without_carried_in_place(valid, carried_depth_scratch_);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
+            const auto initial_fit_start = timings ? Clock::now() : Clock::time_point{};
             double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
+            if (timings) timings->translation_initial_fit_ms += std::chrono::duration<double, std::milli>(Clock::now() - initial_fit_start).count();
+            const auto classification_start = timings ? Clock::now() : Clock::time_point{};
             auto& errs = error_scratch_;
             errs.clear();
             const M3 R0 = rotation(o);
@@ -384,7 +393,12 @@ public:
             auto& inliers = inlier_scratch_;
             inliers.clear();
             for (std::size_t i = 0; i < valid.size(); ++i) if (errs[i] <= limit) inliers.push_back(valid[i]);
-            if (inliers.size() >= 32) e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
+            if (timings) timings->translation_classification_ms += std::chrono::duration<double, std::milli>(Clock::now() - classification_start).count();
+            if (inliers.size() >= 32) {
+                const auto refit_start = timings ? Clock::now() : Clock::time_point{};
+                e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
+                if (timings) timings->translation_refit_ms += std::chrono::duration<double, std::milli>(Clock::now() - refit_start).count();
+            }
             if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid, sorted_error_scratch_) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
                 omega = o; T = t; last_residual_ = std::sqrt(e);
             }
