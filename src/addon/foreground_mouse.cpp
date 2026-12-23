@@ -177,8 +177,9 @@ BOOL WINAPI hooked_register_raw_input_devices(PCRAWINPUTDEVICE devices, UINT cou
         g_mouse_target.store(target, std::memory_order_release);
         g_mouse_flags.store(original_flags, std::memory_order_release);
         g_registered.store(true, std::memory_order_release);
-        // Capture is enabled only after the message observer has been removed.
-        g_capture_enabled.store(false, std::memory_order_release);
+        // Do not disable an already-active producer when the game re-registers its mouse.
+        // On first registration this remains false until the observer has been removed
+        // and activate_foreground_mouse_takeover() explicitly enables the helper thread.
     } else if (result && remove_mouse) {
         g_mouse_target.store(nullptr, std::memory_order_release);
         g_registered.store(false, std::memory_order_release);
