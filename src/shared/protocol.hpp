@@ -10,7 +10,7 @@ namespace fw {
 inline std::int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
 
 constexpr std::uint32_t kMagic = 0x46574152;  // 'FWAR'
-constexpr std::uint32_t kVersion = 97;  // (96: experimental Reflex-style fast gather; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
+constexpr std::uint32_t kVersion = 98;  // (97: Reflex late-camera experiment; 96: experimental Reflex-style fast gather; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
 // (four: the presenter taking one in, one ready, and the add-on writing two - a game that starts its next frame before
 // the last one is presented (its tags and constants come first: Cyberpunk, Enshrouded) has two being written. Three
 // slots, 2026-10-28, dropped 43-55% of their frames before the presenter saw them - the reprojection fed at half the
@@ -171,6 +171,7 @@ struct Settings {
     std::uint32_t tether_span_pyramid;   // experimental: exact span-search acceleration (live toggle; saved per game)
     std::uint32_t tether_fine_fast;      // experimental: three-pass fine tether solver (live toggle; saved per game)
     std::uint32_t reflex_fast_gather;    // experimental: exact inverse gather for small pure turns (live toggle; saved per game)
+    std::uint32_t reflex_late_camera;    // experimental: update the gather matrix from a fresher camera prediction before submission
     std::uint32_t dev_features_off;    // development (the panel's "Feature test", shown with ShowAllSettings=1; never saved, 0 each launch):
                                        // categories of work switched off by what they do in the picture - DevFeature bits, applied over the
                                        // settings above by the presenter (main.cpp, apply_feature_test) and the add-on's HUD capture
