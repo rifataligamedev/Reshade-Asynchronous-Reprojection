@@ -327,6 +327,38 @@ int main() {
         const double ms = batches[batches.size() / 2];
         std::printf("estimator CPU: median %.3f ms per game frame (range %.3f-%.3f across %zu batches)\n",
                     ms, batches.front(), batches.back(), batches.size());
+        // Diagnostic breakdown on the same steady-state sample set. Informational only:
+        // the end-to-end update benchmark above remains the performance gate.
+        std::vector<MotionSample> valid, distant;
+        std::vector<float> depths;
+        for (const auto& p : frames[80]) if (p.valid > 0.5f) { valid.push_back(p); depths.push_back(p.depth); }
+        std::nth_element(depths.begin(), depths.begin() + depths.size() / 2, depths.end());
+        const float median_depth = depths[depths.size() / 2];
+        for (const auto& p : valid) if (p.depth <= median_depth) distant.push_back(p);
+        const double focal = (kH * 0.5) / std::tan(fov * 0.5);
+        auto timed_stage = [&](bool rotation_only, int iterations) {
+            std::vector<double> stage_batches;
+            for (int repeat = 0; repeat < 3; ++repeat) {
+                CameraEstimator::V3 o{}, t{};
+                for (int warm = 0; warm < 5; ++warm) {
+                    CameraEstimator::fit_rotation(distant, kW, kH, focal, o, focal, 3);
+                    CameraEstimator::fit_motion(valid, kW, kH, focal, o, t, focal, nullptr, 0, iterations);
+                }
+                QueryPerformanceCounter(&a);
+                for (int n = 0; n < 30; ++n) {
+                    if (rotation_only) CameraEstimator::fit_rotation(distant, kW, kH, focal, o, focal, 3);
+                    else CameraEstimator::fit_motion(valid, kW, kH, focal, o, t, focal, nullptr, 0, iterations);
+                }
+                QueryPerformanceCounter(&b);
+                stage_batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 30.0);
+            }
+            std::sort(stage_batches.begin(), stage_batches.end());
+            return stage_batches[1];
+        };
+        const double rotation_ms = timed_stage(true, 3);
+        const double motion_ms = timed_stage(false, 3);
+        std::printf("estimator stages (diagnostic): rotation fit %.3f ms; translation fit %.3f ms\\n",
+                    rotation_ms, motion_ms);
         EXPECT(ms < 1.5, "estimator is cheap enough per game frame (median %.3f ms)", ms);
     }
     // Estimated motion vectors: a frame nothing explains (all its vectors wrong) in the middle of a steady turn
