@@ -481,7 +481,11 @@ public:
     // Development A/B: replace the overlapping span scan with exact 2D maximum summaries.
     // Disabled until verified on a real D3D12 GPU.
     bool set_tether_span_pyramid(bool on);
-    void set_tether_fine_fast(bool on) { tether_fine_fast_ = on && cs_tether_fine_fast_.Get() != nullptr; }
+    bool set_tether_fine_fast(bool on) {
+        if (on && cs_tether_fine_fast_.Get() == nullptr) { tether_fine_fast_ = false; return false; }
+        tether_fine_fast_ = on;
+        return true;
+    }
     // (the learned HUD detection alone: where nothing is learned, one pixel of each 2x2 a frame, turning - see cs_hud_count; on by
     // default, FW_HUD_SPARSE_OFF in seq_replay)
     void set_hud_sparse(bool on) { hud_sparse_ = on; }
