@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include <string>
 
 namespace fw {
 std::atomic<std::int64_t> g_present_entered{0};  // (see renderer.hpp)
@@ -170,7 +171,10 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 
 // Compute passes on the game's render-resolution grid (depth/motion size) and at output resolution;
 // `rect` is the valid render region. Motion is stored towards the previous frame, like the game's.
-const char kShadersX[] = R"(
+const std::string kShadersX = [] {
+    std::string source;
+    source.reserve(467302);
+    source += R"FWCHUNK(
 cbuffer X : register(b0) {
     row_major float4x4 clip_to_prev;  // the game's clipToPrevClip (row vector: prev = clip * M)
     uint4 rect;                       // valid render region: x, y, w, h
@@ -701,7 +705,8 @@ void share_measure_at(uint2 id) {
             // as a turn lasted, true attached 6-20%. Kept out of the memory, which froze with the light of before - RE Requiem's
             // streaks behind Leon and the rifle, seq_2)
             const bool by_turn = centre_by_turn && o.w > 0.5;
-            const bool whole_here = ((flags & 4) && !((flags & 512) && by_turn)) || ((flags & 256) && !by_turn);
+)FWCHUNK";
+    source += R"FWCHUNK(            const bool whole_here = ((flags & 4) && !((flags & 512) && by_turn)) || ((flags & 256) && !by_turn);
             const float2 whole_px = whole_here ? cam_px : turn_px;
             const bool rest = (flags & 32) && !(flags & 64);
             const float unit = 1080.0 / float(rect.w);
@@ -1239,7 +1244,8 @@ bool oh_none_within(uint3 gid, uint gi, int reach, bool box) {
     if (gi == 0) oh_live = 0;
     GroupMemoryBarrierWithGroupSync();
     uint tw, th;
-    oh_tiles_t.GetDimensions(tw, th);
+)FWCHUNK";
+    source += R"FWCHUNK(    oh_tiles_t.GetDimensions(tw, th);
     const int r = (reach + 7) / 8, side = 2 * r + 1, n = box ? side * side : side;
     for (int k = int(gi); k < n; k += 64) {
         const int2 t = int2(gid.xy) + int2(k % side - r, box ? k / side - r : 0);
@@ -1849,7 +1855,8 @@ uint hud_classify(uint2 id, out float weight) {
     const float4 pv = mul(float4(uv.x * 2 - 1, 1 - uv.y * 2, depth, 1), clip_to_prev);
     const float2 cam_px = pv.w > 0 ? (float2(pv.x / pv.w * 0.5 + 0.5, 0.5 - pv.y / pv.w * 0.5) - uv) * float2(out_size) : float2(0, 0);
     const float moved = length(cam_px);
-    // (the edges - 8 loads each - only where the answer needs them: the camera moving under 3 px here nothing is telling, and
+)FWCHUNK";
+    source += R"FWCHUNK(    // (the edges - 8 loads each - only where the answer needs them: the camera moving under 3 px here nothing is telling, and
     // short of a clear change - not over 0.06 - the answer is 0 whatever the edges are; the colour the same, the previous
     // frame's edge is never asked for. The same answers as with both read first - FW_HUD_EDGES_FIRST, development: so)
     const bool far_enough = moved >= 3.0;
@@ -2459,7 +2466,8 @@ Texture2D<float4> hu_prev_t : register(t2);
 RWTexture2D<float4> hk_hudless_u : register(u0);
 [numthreads(8, 8, 1)] void cs_hudless_keep(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= out_size) || hh_counts_u.Load(8) * 2 < out_size.x * out_size.y) return;
-    hk_hudless_u[id.xy] = hh_frame_t.Load(int3(id.xy, 0));
+)FWCHUNK";
+    source += R"FWCHUNK(    hk_hudless_u[id.xy] = hh_frame_t.Load(int3(id.xy, 0));
 }
 // The HUD layer's 8x8 tiles with anything in them - coverage or colour (a glow laid over without coverage), any sign
 // (scRGB): 1, else 0. Once per game frame, so that each refresh's warp reads the layer only there (ow_ui_at): a 4K layer
@@ -3063,7 +3071,8 @@ RWByteAddressBuffer rs_buf_u : register(u1);
 // residual that agrees with it, and one that does not the less the longer it has agreed: a new reticle is learned
 // within a few frames, a one-frame error barely touches a learned one. Not where the scenery came from clearly more
 // layer than this pixel has (taking out the previous frame's reticle there, slightly off, left a copy of it one
-// scenery motion away - the same offset frame after frame in a steady turn, so it agreed and was learned: ghost
+)FWCHUNK";
+    source += R"FWCHUNK(// scenery motion away - the same offset frame after frame in a steady turn, so it agreed and was learned: ghost
 // rings); the reticle's own pixels keep learning over its glow. Light added only (reticles and their glow).
 Texture2D<float4> rl_cur_t : register(t0);
 Texture2D<float4> rl_prev_t : register(t1);
@@ -3698,7 +3707,8 @@ bool hud_near(Texture2D<float> score, int2 p) {
 // depth makes near objects shift more than far ones when the camera moves (parallax), and the sky (at
 // infinity) not at all.
 // Where the search leaves the rendered frame (screen edges while turning), the edge is extended inwards
-// with a short blend. No-warp mask pixels stay where they are, and warped pixels never take their colour
+)FWCHUNK";
+    source += R"FWCHUNK(// with a short blend. No-warp mask pixels stay where they are, and warped pixels never take their colour
 // from under the mask (they step past it to the nearest scene pixel). Games with HUD layers get their UI
 // composited on top afterwards.
 // With the fill behind the HUD (flag 4), a warped pixel landing on the HUD takes the scene predicted
@@ -4261,7 +4271,8 @@ bool ow_beside_carried(int2 r) {
             // claimed as scenery and slid off with it: a bright outline round the area behind it the turn uncovers, Enshrouded
             // seq_2. A rendered pixel within two of a carried one clearly nearer - more than 6 nearness steps - claims nothing
             // either - a character, not the HUD: 16, see cs_warp_claim)
-            if ((ow_dev() & 8u) && ow_beside_carried(r)) rule = 17;
+)FWCHUNK";
+    source += R"FWCHUNK(            if ((ow_dev() & 8u) && ow_beside_carried(r)) rule = 17;
         }
     }
     wc_claims_u[id.xy] = rule;
@@ -4864,7 +4875,8 @@ float2 tether_field_with(uint2 id, float2 target, bool held) {
 // came out in steps of whole rendered pixels; this way its anti-aliased edge goes with it, as the frame shows it.)
 bool ow_on_surface(float2 s, float nk) {
     const float2 p = clamp(s * float2(rect.zw) - 0.5, 0, float2(rect.zw) - 1.001);
-    const int2 i = int2(rect.xy) + int2(floor(p));
+)FWCHUNK";
+    source += R"FWCHUNK(    const int2 i = int2(rect.xy) + int2(floor(p));
     // (the four texels in one gather - their raw values, the texel corner between them: the same four the loads read)
     uint dw, dh;
     ow_depth_t.GetDimensions(dw, dh);
@@ -5427,7 +5439,8 @@ bool ow_dither_warped(uint2 id, float2 uv, float2 src) {
         float4 m;
         if (ow_from_memory(beyond, m)) return true;
     }
-    return (kOwBayer[(id.y & 3) * 4 + (id.x & 3)] + 0.5) / 16.0 < smoothstep(0.0, width, d);
+)FWCHUNK";
+    source += R"FWCHUNK(    return (kOwBayer[(id.y & 3) * 4 + (id.x & 3)] + 0.5) / 16.0 < smoothstep(0.0, width, d);
 }
 float4 ow_scene_from(uint2 id, float2 uv, float2 src, bool valid) {
     ow_gapmark = false;
@@ -6043,7 +6056,8 @@ bool mem_under_hud(float2 s) {
     return ((flags & 128) ? v.x : v.w) > 0.02;
 }
 RWTexture2D<float4> mem_u : register(u0);
-RWTexture2D<float2> memz_u : register(u1);  // (depth; where the content lies - see mem_off)
+)FWCHUNK";
+    source += R"FWCHUNK(RWTexture2D<float2> memz_u : register(u1);  // (depth; where the content lies - see mem_off)
 // Nearness of a stored depth (larger = nearer), whichever way round depth is stored: ~32 steps per doubling.
 float mem_near(float d) {
     const float x = (flags & 16) ? d : 1.0 - d;
@@ -6689,7 +6703,8 @@ RWTexture2D<float2> cf_motion_u : register(u0);
 
 // The character from the game's stencil (StencilMask=1, development - Renderer::stencil_character). The stencil comes as R8 (value / 255);
 // the values taken as characters' are bits in wmat (16 a number, as its value: bits as a float's could be flushed as denormals), wproj the
-// projection's depth terms; wh0.y 1: last frame's mask (kPStenMask) is this one's predecessor.
+)FWCHUNK";
+    source += R"FWCHUNK(// projection's depth terms; wh0.y 1: last frame's mask (kPStenMask) is this one's predecessor.
 // Games mark what is drawn in their stencil - Requiem: 1 clothes and gear, 3 skin, every character alike (its enemies too). The marks give
 // the characters' outlines; which of them is the player's comes from the analysis (attached to the camera, while it turns) or, still,
 // from the frame before (its mask moved along the motion vectors).
@@ -7131,7 +7146,9 @@ RWTexture2D<float4> rec_ui_u : register(u1);
     // (flag 4: the warp's output alone - record_output; u1 is the colour's own texture then)
     if (!(flags & 4)) rec_ui_u[id.xy] = (flags & 1) ? ((flags & 2) ? u : u.aaaa) : 0.0;
 }
-)";
+)FWCHUNK";
+    return source;
+}();
 
 // These kernels are deliberately kept out of kShadersX: changing that shared source string
 // would invalidate the cached bytecode for every existing warp kernel.
@@ -7663,7 +7680,7 @@ void Renderer::set_shader_cache(const std::wstring& dir) { g_shader_cache_dir = 
 std::vector<ShaderJob> shader_jobs() {
     std::vector<ShaderJob> jobs = {{kShaders, "cs_color", "cs_5_0"}, {kShaders, "cs_depth", "cs_5_0"}, {kShaders, "vs", "vs_5_0"},
                                    {kShaders, "ps", "ps_5_0"}};
-    for (const auto& k : kernels_of(kShadersX)) jobs.push_back({kShadersX, k, "cs_5_0"});
+    for (const auto& k : kernels_of(kShadersX.c_str())) jobs.push_back({kShadersX.c_str(), k, "cs_5_0"});
     return jobs;
 }
 bool Renderer::bake_shaders(const std::wstring& file, std::string& report) {
@@ -7978,7 +7995,7 @@ bool Renderer::create_pipelines(std::string& error) {
         {"cs_ret_cells", &cs_ret_cells_}, {"cs_ret_cells_flat", &cs_ret_cells_flat_}, {"cs_ret_enclose", &cs_ret_enclose_}, {"cs_ret_layer", &cs_ret_layer_},
         {"cs_ret_align", &cs_ret_align_}, {"cs_ret_pick", &cs_ret_pick_}, {"cs_ret_args", &cs_ret_args_}, {"cs_ret_shift", &cs_ret_shift_}};
     for (auto& x : xs) {
-        auto code = compile(x.entry, "cs_5_0", error, kShadersX);
+        auto code = compile(x.entry, "cs_5_0", error, kShadersX.c_str());
         if (!code) return false;
         D3D12_COMPUTE_PIPELINE_STATE_DESC xd{};
         xd.pRootSignature = root_x_.Get();
@@ -8016,7 +8033,7 @@ bool Renderer::create_pipelines(std::string& error) {
     // Optional three-pass solver: failure to compile it must not prevent the normal renderer from starting.
     {
         std::string optional_error;
-        auto code = compile("cs_tether_fine_fast", "cs_5_0", optional_error, kShadersX);
+        auto code = compile("cs_tether_fine_fast", "cs_5_0", optional_error, kShadersX.c_str());
         if (code) {
             D3D12_COMPUTE_PIPELINE_STATE_DESC xd{};
             xd.pRootSignature = root_w_.Get();
