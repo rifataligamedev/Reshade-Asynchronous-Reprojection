@@ -357,8 +357,23 @@ int main() {
         };
         const double rotation_ms = timed_stage(true, 3);
         const double motion_ms = timed_stage(false, 3);
-        std::printf("estimator stages (diagnostic): rotation fit %.3f ms; translation fit %.3f ms\n",
+        std::printf("isolated fit costs (diagnostic): rotation %.3f ms; translation %.3f ms\n",
                     rotation_ms, motion_ms);
+
+        // Profile the complete update in a separate run so instrumentation cannot affect
+        // the strict end-to-end performance gate above.
+        CameraEstimator profiled;
+        for (int i = 0; i < 80; ++i) profiled.update(frames[i], kW, kH, game);
+        CameraEstimator::UpdateTimings stage_times{};
+        for (int i = 80; i < 130; ++i)
+            profiled.update(frames[i], kW, kH, game, false, false, &stage_times);
+        constexpr double kProfileFrames = 50.0;
+        std::printf("full update stages (diagnostic, ms/frame): prep %.3f; rotation+classification %.3f; translation %.3f; finalize %.3f; advance %.3f\n",
+                    stage_times.sample_prep_ms / kProfileFrames,
+                    stage_times.rotation_ms / kProfileFrames,
+                    stage_times.translation_ms / kProfileFrames,
+                    stage_times.finalize_ms / kProfileFrames,
+                    stage_times.advance_ms / kProfileFrames);
         EXPECT(ms < 1.5, "estimator is cheap enough per game frame (median %.3f ms)", ms);
     }
     // Estimated motion vectors: a frame nothing explains (all its vectors wrong) in the middle of a steady turn
