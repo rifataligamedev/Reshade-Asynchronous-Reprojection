@@ -254,14 +254,25 @@ int main() {
     // CPU cost per game frame (the presenter runs this on every new frame): 80x45 samples (the presenter's
     // grid), 10% outliers, turning and moving.
     {
+        // Measure steady-state work over several independent batches. A single short wall-clock
+        // sample is too sensitive to scheduler preemption on shared Windows CI runners.
         std::vector<std::vector<MotionSample>> frames;
-        for (int i = 0; i < 50; ++i) frames.push_back(make({turn(rng) * 0.5, turn(rng), 0}, fov, 0.10, rng, {turn(rng), 0, turn(rng)}, 0, 80, 45));
-        LARGE_INTEGER f0, a, b; QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&a);
-        for (const auto& fr : frames) est.update(fr, kW, kH, game);
-        QueryPerformanceCounter(&b);
-        const double ms = double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / frames.size();
-        std::printf("estimator CPU: %.3f ms per game frame\n", ms);
-        EXPECT(ms < 1.5, "estimator is cheap enough per game frame (%.3f ms)", ms);
+        for (int i = 0; i < 60; ++i) frames.push_back(make({turn(rng) * 0.5, turn(rng), 0}, fov, 0.10, rng, {turn(rng), 0, turn(rng)}, 0, 80, 45));
+        LARGE_INTEGER f0, a, b; QueryPerformanceFrequency(&f0);
+        std::vector<double> batches;
+        for (int repeat = 0; repeat < 5; ++repeat) {
+            CameraEstimator bench;
+            for (int i = 0; i < 10; ++i) bench.update(frames[i], kW, kH, game);  // warm up allocation and FOV learning
+            QueryPerformanceCounter(&a);
+            for (int i = 10; i < 60; ++i) bench.update(frames[i], kW, kH, game);
+            QueryPerformanceCounter(&b);
+            batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 50.0);
+        }
+        std::sort(batches.begin(), batches.end());
+        const double ms = batches[batches.size() / 2];
+        std::printf("estimator CPU: median %.3f ms per game frame (range %.3f-%.3f across %zu batches)\n",
+                    ms, batches.front(), batches.back(), batches.size());
+        EXPECT(ms < 1.5, "estimator is cheap enough per game frame (median %.3f ms)", ms);
     }
     // Estimated motion vectors: a frame nothing explains (all its vectors wrong) in the middle of a steady turn
     // keeps the turn of the frame before; three in a row: the third holds still.
