@@ -142,6 +142,35 @@ int main() {
                               actual_filtered[i].my == expected_filtered[i].my && actual_filtered[i].depth == expected_filtered[i].depth &&
                               actual_filtered[i].valid == expected_filtered[i].valid;
         EXPECT(same_filter, "in-place carried filter matches the existing filter when a depth gap is present");
+
+        // Property check: the in-place implementation must exactly match the original
+        // filter across varied sample counts and depth distributions.
+        std::mt19937 filter_rng(0xC0FFEE);
+        std::uniform_real_distribution<float> pos_x(0.0f, float(kW)), pos_y(0.0f, float(kH));
+        std::uniform_real_distribution<float> motion(-24.0f, 24.0f), far_depth(0.001f, 0.02f), any_depth(0.001f, 0.8f);
+        bool all_filters_match = true;
+        for (int trial = 0; trial < 128; ++trial) {
+            std::vector<MotionSample> samples;
+            const std::size_t count = 1 + (filter_rng() % 300);
+            samples.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                const float depth = trial % 3 == 1 && i < count / 5 ? 0.3f :
+                                    trial % 3 == 1 ? far_depth(filter_rng) : any_depth(filter_rng);
+                samples.push_back({pos_x(filter_rng), pos_y(filter_rng), motion(filter_rng), motion(filter_rng),
+                                   depth, (filter_rng() & 3u) ? 1.0f : 0.0f});
+            }
+            const auto expected = CameraEstimator::without_carried(samples);
+            auto actual = samples;
+            CameraEstimator::without_carried_in_place(actual, depth_scratch);
+            if (actual.size() != expected.size()) { all_filters_match = false; break; }
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                const auto& a = actual[i]; const auto& e = expected[i];
+                if (a.x != e.x || a.y != e.y || a.mx != e.mx || a.my != e.my ||
+                    a.depth != e.depth || a.valid != e.valid) { all_filters_match = false; break; }
+            }
+            if (!all_filters_match) break;
+        }
+        EXPECT(all_filters_match, "in-place carried filter matches the original across randomized depth distributions");
     }
     // Full estimator: learns the field of view from turning frames with 10% outliers, then tracks.
     CameraEstimator est;
