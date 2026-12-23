@@ -8267,7 +8267,10 @@ bool Renderer::set_tether_span_pyramid(bool on) {
 void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, UINT groups_x, UINT groups_y) {
     // begin() binds the presenter's shader-visible heap once for this command list.
     // Rebinding it for every dispatch is redundant and adds CPU command-recording overhead.
-    list_->SetComputeRootSignature(root_w_.Get());
+    if (compute_root_bound_ != root_w_.Get()) {
+        list_->SetComputeRootSignature(root_w_.Get());
+        compute_root_bound_ = root_w_.Get();
+    }
     list_->SetPipelineState(pso);
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
@@ -8280,7 +8283,10 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
 }
 
 void Renderer::w_dispatch_indirect(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, ID3D12Resource* args) {
-    list_->SetComputeRootSignature(root_w_.Get());
+    if (compute_root_bound_ != root_w_.Get()) {
+        list_->SetComputeRootSignature(root_w_.Get());
+        compute_root_bound_ = root_w_.Get();
+    }
     list_->SetPipelineState(pso);
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
@@ -8335,7 +8341,10 @@ bool Renderer::ensure_warp_list(UINT ow, UINT oh) {
 
 void Renderer::x_dispatch(ID3D12PipelineState* pso, const void* constants, UINT srv_table, UINT uav_table, UINT groups_x, UINT groups_y,
                           ID3D12Resource* args, UINT64 args_offset) {
-    list_->SetComputeRootSignature(root_x_.Get());
+    if (compute_root_bound_ != root_x_.Get()) {
+        list_->SetComputeRootSignature(root_x_.Get());
+        compute_root_bound_ = root_x_.Get();
+    }
     list_->SetPipelineState(pso);
     // (flags, the last constant, bit 32768: the game's picture is linear scRGB - see seen() in the shaders)
     std::uint32_t c[32];
@@ -10828,6 +10837,7 @@ void Renderer::flush_and_wait() {
     wait_idle();
     reset_allocator(fence_values_[frame_index_ >= 3 ? 1 : 0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
+    compute_root_bound_ = nullptr;
     ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
     list_->SetDescriptorHeaps(1, heaps);
 }
@@ -11912,6 +11922,7 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
     pass_count_[frame_index_] = 0;
     reset_allocator(frame_values_[frame_index_]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
+    compute_root_bound_ = nullptr;
     if (timestamps_) {
         timing_slot_epoch_[frame_index_] = timing_epoch_;
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * 2);
@@ -12868,6 +12879,7 @@ void Renderer::stash_source(int set, bool hudless) {
     }
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
+    compute_root_bound_ = nullptr;
     for (int i = 0; i < 4; ++i) {
         auto& from = split_ && shown_id(kFrom[i]) ? front_[kFrom[i]] : private_[kFrom[i]];
         auto& to = private_[to_set[i]];
@@ -12945,6 +12957,7 @@ std::uint32_t Renderer::warp_rest_blocks() {
     if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) return 0;
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
+    compute_root_bound_ = nullptr;
     list_->CopyBufferRegion(buffer.Get(), 0, warp_list_.Get(), 0, 4);
     list_->Close();
     ID3D12CommandList* lists[] = {list_.Get()};
@@ -12979,6 +12992,7 @@ bool Renderer::read_back(int which, std::vector<std::uint16_t>& pixels, std::uin
     if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) return false;
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
+    compute_root_bound_ = nullptr;
     const auto before = p.state;
     transition(p, D3D12_RESOURCE_STATE_COPY_SOURCE);
     D3D12_TEXTURE_COPY_LOCATION dst{buffer.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
