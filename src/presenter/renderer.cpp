@@ -13017,15 +13017,18 @@ void Renderer::finish_frame(bool warped, int marker, bool newest) {
     // The game's ReShade effects (output_effects.hpp): its own work for the picture first - on the queue before this list, so what it
     // draws on the back buffer (its splash) is covered by the final pass - then the effects on the finished picture.
     if (fx_) fx_->before_final_pass();
-    execute();
-    if (bench_fence) queue_->Signal(bench_fence, bench_value);
-    if (fx_) fx_->after_final_pass(back.Get(), index, swap_format_);
-    signal_refresh();  // (the intake pieces waiting for this refresh go once its warp is done)
+    // Timestamp immediately before ExecuteCommandLists, not after it. The latter can
+    // already be later than the GPU's first timestamp on a fast queue, corrupting the
+    // CPU-submit -> GPU-start interval used to diagnose deadline pressure.
     {
         LARGE_INTEGER q; QueryPerformanceCounter(&q);
         submit_qpc_[frame_index_] = q.QuadPart;
         last_submit_qpc_ = q.QuadPart;
     }
+    execute();
+    if (bench_fence) queue_->Signal(bench_fence, bench_value);
+    if (fx_) fx_->after_final_pass(back.Get(), index, swap_format_);
+    signal_refresh();  // (the intake pieces waiting for this refresh go once its warp is done)
     {
         LARGE_INTEGER a, b, f;
         QueryPerformanceCounter(&a);
