@@ -3,7 +3,7 @@
 #include "shared/protocol.hpp"
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <cstdlib>\n#include <cstring>
 
 using namespace fw;
 
@@ -820,7 +820,9 @@ static void late_camera_slew_reservation() {
            "a backwards correction does not create a late forward allowance");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool quick = argc > 1 && std::strcmp(argv[1], "--quick") == 0;
+    // Keep deterministic, high-value camera/input regressions on every change.
     late_camera_slew_reservation();
     position_across_skipped_frames();
     frame_clock_tests();
@@ -828,8 +830,6 @@ int main() {
     rotation_conventions();
     right_handed_projection();
     fit_recovers_smoothed_camera();
-    for (int c = 0; c < 5; ++c) fit_unsmoothed_camera(c);
-    fit_unsmoothed_camera(1, false);
     prediction_is_accurate_and_continuous();
     prediction_handles_abrupt_reversal();
     foreground_mouse_ring_preserves_packets();
@@ -841,13 +841,19 @@ int main() {
     auto_latency_tracks_frame_interval();
     camera_time_exact();
     world_up_detection();
-    mouse_ignored_in_menus();
-    gain_survives_menus();
-    controller_stick();
-    mixed_input_and_swings();
     orbit_pivot_off_axis();
-    worker_fit_matches();
-    if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
-    std::printf("pose tests passed\n");
+
+    // Longer scenario/stress regressions run in the scheduled full suite (and by default locally).
+    if (!quick) {
+        for (int c = 0; c < 5; ++c) fit_unsmoothed_camera(c);
+        fit_unsmoothed_camera(1, false);
+        mouse_ignored_in_menus();
+        gain_survives_menus();
+        controller_stick();
+        mixed_input_and_swings();
+        worker_fit_matches();
+    }
+    if (failures) { std::printf("%d failure(s)\\n", failures); return 1; }
+    std::printf("pose tests passed%s\\n", quick ? " (quick)" : "");
     return 0;
 }

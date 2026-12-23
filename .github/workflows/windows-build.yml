@@ -124,8 +124,13 @@ jobs:
         run: |
           & .\\build\\Release\\estimator_tests.exe
 
-      - name: Run camera prediction tests
-        if: ${{ always() && steps.build.outcome == 'success' }}
+      - name: Run core camera prediction tests
+        if: ${{ always() && steps.build.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        run: |
+          & .\\build\\Release\\pose_tests.exe --quick
+
+      - name: Run full camera regression suite
+        if: ${{ always() && steps.build.outcome == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           & .\\build\\Release\\pose_tests.exe
 
