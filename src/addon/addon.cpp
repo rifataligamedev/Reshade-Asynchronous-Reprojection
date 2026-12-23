@@ -65,17 +65,30 @@ DWORD g_foreground_mouse_hook_tid = 0;
 std::atomic<fw::Shared*> g_foreground_mouse_shared{nullptr};
 std::atomic<HWND> g_foreground_mouse_target{nullptr};
 std::atomic<bool> g_foreground_mouse_exact_target{false};
-std::atomic<bool> g_foreground_mouse_hook_enabled{false};
-std::atomic<long> g_foreground_mouse_hook_inflight{0};
+// One atomic word provides both the enabled bit and the in-flight callback count.
+// Clearing the enabled bit and acquiring a callback reference are mutually ordered,
+// so shutdown cannot observe zero readers just before a callback increments separately.
+constexpr std::uint32_t kForegroundHookEnabled = 0x80000000u;
+constexpr std::uint32_t kForegroundHookReaders = 0x7fffffffu;
+std::atomic<std::uint32_t> g_foreground_mouse_hook_state{0};
 DWORD g_foreground_mouse_failed_tid = 0;
 ULONGLONG g_foreground_mouse_retry_at = 0;
 
 LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARAM lparam) {
     bool entered = false;
-    if (code >= 0 && wparam == PM_REMOVE && g_foreground_mouse_hook_enabled.load(std::memory_order_acquire)) {
-        g_foreground_mouse_hook_inflight.fetch_add(1, std::memory_order_acq_rel);
-        entered = true;
-        if (g_foreground_mouse_hook_enabled.load(std::memory_order_acquire)) {
+    if (code >= 0 && wparam == PM_REMOVE) {
+        std::uint32_t state = g_foreground_mouse_hook_state.load(std::memory_order_acquire);
+        while (state & kForegroundHookEnabled) {
+            if ((state & kForegroundHookReaders) == kForegroundHookReaders) break;
+            if (g_foreground_mouse_hook_state.compare_exchange_weak(
+                    state, state + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                entered = true;
+                break;
+            }
+        }
+        // The combined state is a rundown guard: after shutdown clears Enabled, no new
+        // callback can acquire a reference. A callback already counted may finish safely.
+        if (entered && (g_foreground_mouse_hook_state.load(std::memory_order_acquire) & kForegroundHookEnabled)) {
             const MSG* message = reinterpret_cast<const MSG*>(lparam);
             const HWND expected = g_foreground_mouse_target.load(std::memory_order_acquire);
             const bool exact_target = g_foreground_mouse_exact_target.load(std::memory_order_acquire);
@@ -99,19 +112,22 @@ LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARA
         }
     }
     const LRESULT result = CallNextHookEx(nullptr, code, wparam, lparam);
-    if (entered) g_foreground_mouse_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+    if (entered) g_foreground_mouse_hook_state.fetch_sub(1, std::memory_order_release);
     return result;
 }
 
 void remove_foreground_mouse_hook_locked() {
-    g_foreground_mouse_hook_enabled.store(false, std::memory_order_release);
+    // Disable callback entry atomically with respect to acquiring an in-flight reference.
+    g_foreground_mouse_hook_state.fetch_and(kForegroundHookReaders, std::memory_order_acq_rel);
     if (g_foreground_mouse_hook) {
         UnhookWindowsHookEx(g_foreground_mouse_hook);
         g_foreground_mouse_hook = nullptr;
     }
-    while (g_foreground_mouse_hook_inflight.load(std::memory_order_acquire) != 0) SwitchToThread();
+    while ((g_foreground_mouse_hook_state.load(std::memory_order_acquire) & kForegroundHookReaders) != 0)
+        SwitchToThread();
     if (fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire))
         InterlockedExchange(&shared->foreground_mouse.observed, 0);
+    g_foreground_mouse_shared.store(nullptr, std::memory_order_release);
     g_foreground_mouse_hook_tid = 0;
     g_foreground_mouse_target.store(nullptr, std::memory_order_release);
     g_foreground_mouse_exact_target.store(false, std::memory_order_release);
@@ -126,20 +142,34 @@ void ensure_foreground_mouse_hook() {
     const HWND game = reinterpret_cast<HWND>(shared->game_hwnd);
     HWND target = nullptr;
     bool exact_target = false;
+    HWND default_target = nullptr;
     if (count != 0 && count <= 128) {
         std::vector<RAWINPUTDEVICE> registrations(count);
         UINT actual = count;
         if (GetRegisteredRawInputDevices(registrations.data(), &actual, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return;
         for (UINT i = 0; i < actual; ++i) {
-            if (registrations[i].usUsagePage == 0x01 && registrations[i].usUsage == 0x02) {
-                target = registrations[i].hwndTarget ? registrations[i].hwndTarget : game;
-                exact_target = registrations[i].hwndTarget != nullptr;
-                break;
+            const auto& registration = registrations[i];
+            if (registration.usUsagePage != 0x01 || registration.usUsage != 0x02) continue;
+            // A null target means Windows routes input to the foreground window. Keep the
+            // game's own window as a fallback, but prefer an explicit target belonging to it.
+            if (!registration.hwndTarget) {
+                if (!default_target) default_target = game;
+                continue;
             }
+            HWND candidate = registration.hwndTarget;
+            if (!IsWindow(candidate)) continue;
+            DWORD candidate_pid = 0;
+            GetWindowThreadProcessId(candidate, &candidate_pid);
+            if (candidate_pid != GetCurrentProcessId()) continue;
+            if (candidate != game && !IsChild(game, candidate) && GetAncestor(candidate, GA_ROOTOWNER) != game)
+                continue;
+            target = candidate;
+            exact_target = true;
+            break;
         }
+        if (!target) target = default_target;
     }
-    // Avoid mistaking a separate ReShade/helper window's Raw Input registration for the game's camera input.
-    if (target && target != game && !IsChild(game, target) && GetAncestor(target, GA_ROOTOWNER) != game) target = nullptr;
+    // Only observe an input target belonging to the game, never a separate ReShade/helper window.
     DWORD target_pid = 0;
     const DWORD target_tid = target && IsWindow(target) ? GetWindowThreadProcessId(target, &target_pid) : 0;
     std::lock_guard<std::mutex> lock(g_foreground_mouse_hook_mutex);
@@ -177,7 +207,7 @@ void ensure_foreground_mouse_hook() {
     g_foreground_mouse_hook_tid = target_tid;
     g_foreground_mouse_failed_tid = 0;
     g_foreground_mouse_retry_at = 0;
-    g_foreground_mouse_hook_enabled.store(true, std::memory_order_release);
+    g_foreground_mouse_hook_state.store(kForegroundHookEnabled, std::memory_order_release);
     char message[128];
     std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input observer installed on game thread %lu", target_tid);
     fw::diag_log(reshade::log::level::info, message);

@@ -3112,14 +3112,14 @@ void render_thread() {
                         std::uint64_t late_input_packets = 0, frames_with_late_input = 0;
                     };
                     static LateStats stats;
-                    const double sample_wall = now_seconds();
-                    if (stats.since == 0.0) stats.since = sample_wall;
                     ++stats.eligible;
-                    // Count packets on every eligible frame, including frames where Auto 5 used the
-                    // entire allowance. Otherwise the telemetry hides the exact starvation case.
+                    // Drain before taking the late timestamp: include the drain cost in the
+                    // elapsed window so the new input can be used for the latest safe camera time.
                     const int late_input_packets = drain_foreground_mouse();
                     stats.late_input_packets += static_cast<std::uint64_t>(late_input_packets);
                     if (late_input_packets > 0) ++stats.frames_with_late_input;
+                    const double sample_wall = now_seconds();
+                    if (stats.since == 0.0) stats.since = sample_wall;
                     const double elapsed = std::clamp(sample_wall - camera_sample_wall, 0.0, 0.003);
                     const double late_step = std::min(elapsed, late_slew_remaining);  // stay within Auto 5's existing +0.25 ms/refresh slew
                     const double late_time = std::min(t_camera + now_ahead + late_step, late_max_time);
