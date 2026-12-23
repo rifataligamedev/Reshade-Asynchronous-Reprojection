@@ -8162,6 +8162,14 @@ bool Renderer::create_pipelines(std::string& error) {
                                                        nullptr, IID_PPV_ARGS(&reflex_gather_buf_)))) {
             D3D12_RANGE no_read{0, 0};
             if (SUCCEEDED(reflex_gather_buf_->Map(0, &no_read, reinterpret_cast<void**>(&reflex_gather_ptr_)))) {
+                // The upload resource never changes identity. Install its SRV once in the warp
+                // table; each dispatch only copies the already-correct staging descriptor.
+                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+                sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
+                device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
+                                                   cpu(note_desc(kWSrv(kWWarp) + 6, reflex_gather_buf_.Get())));
             }
         }
     }
@@ -8342,16 +8350,6 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
     }
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
-    // t6 is unused by the warp entry points. Write the gather's structured-buffer descriptor
-    // before table() snapshots the staging descriptors into this frame's shader-visible bank.
-    if (pso == cs_own_warp_gather_.Get() && table == kWWarp && reflex_gather_buf_) {
-        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sd.Buffer.FirstElement = 0; sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
-        device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
-                                           cpu(note_desc(kWSrv(table) + 6, reflex_gather_buf_.Get())));
-    }
     list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
     list_->SetComputeRootDescriptorTable(3, this->table(kWUav(table), 2));
     if (g_profile.skips(pso)) return;  // (development, FW_SKIP)
