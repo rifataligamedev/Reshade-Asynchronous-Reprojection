@@ -71,7 +71,7 @@ Reflex Low Latency's full just-in-time scheduling still cannot be reproduced by 
 
 ## Validation status
 
-- Source-level eligibility, matrix-slot lifetime, descriptor binding, and fallback paths reviewed. The NGX Latewarp handoff now explicitly restores XPAR's descriptor heap and invalidates cached compute state before any later XPAR dispatch.
+- Source-level eligibility, matrix-slot lifetime, descriptor binding, and fallback paths reviewed. When the optional mask diagnostic dispatches after NGX Latewarp, XPAR restores its descriptor heap and invalidates cached compute state immediately before that dispatch.
 - Homography inversion, buffer packing, and forward/inverse mapping checked independently with numerical test cases.
 - The Windows CI build on the earlier integrated revision successfully ran the shader baker, which compiles the embedded shader entry points, including this optional gather shader. The latest command-list state fixes are awaiting their own CI result.
 - The D3D12 end-to-end pipeline test, actual GPU execution, and Pascal hardware testing have not been run. Shader compilation alone does not validate descriptor behavior or rendered output on a device.
