@@ -25,9 +25,38 @@ jobs:
       - name: Check out XPAR
         uses: actions/checkout@v4
 
-      - name: Check out NVIDIA NGX SDK
-        shell: pwsh
-        run: git clone --depth 1 https://github.com/NVIDIA/DLSS third_party/DLSS
+      # Pin the SDK revision so cached headers and libraries always match the
+      # build. Only these two directories are needed by CMake; sparse checkout
+      # avoids downloading the much larger DLSS samples and assets.
+      - name: Restore cached NVIDIA NGX SDK
+        id: dlss-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            third_party/DLSS/include
+            third_party/DLSS/lib/Windows_x86_64/x64
+          key: windows-2022-dlss-9981c6350dc58c0ce21f024fd65e31e851c31689
+
+      - name: Check out NVIDIA NGX SDK (cache miss)
+        if: steps.dlss-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: NVIDIA/DLSS
+          ref: 9981c6350dc58c0ce21f024fd65e31e851c31689
+          path: third_party/DLSS
+          sparse-checkout: |
+            include
+            lib/Windows_x86_64/x64
+          sparse-checkout-cone-mode: true
+
+      - name: Cache NVIDIA NGX SDK
+        if: steps.dlss-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            third_party/DLSS/include
+            third_party/DLSS/lib/Windows_x86_64/x64
+          key: windows-2022-dlss-9981c6350dc58c0ce21f024fd65e31e851c31689
 
       - name: Configure
         run: cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON
@@ -37,7 +66,7 @@ jobs:
 
       - name: Run camera estimator tests and benchmark
         run: |
-          & .\build\Release\estimator_tests.exe
+          & .\\build\\Release\\estimator_tests.exe
 
       - name: Run camera prediction tests
         run: |
