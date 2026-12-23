@@ -10059,6 +10059,7 @@ bool Renderer::detect_hud_from_scene(const XConstants& base, bool fill, PrivateI
 
 static bool make_reflex_gather_inverse(const float* m, float out[9]) {
     if (!m) return false;
+    for (int i = 0; i < 16; ++i) if (!std::isfinite(double(m[i]))) return false;
     const double scale = std::max(1.0, std::max(std::fabs(double(m[0])),
                               std::max(std::fabs(double(m[5])), std::fabs(double(m[15])))));
     if (std::fabs(double(m[8])) > 1e-6 * scale ||
