@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Only the newest integration revision needs a full Windows build; avoid competing
+# runs when several small review fixes are pushed in succession.
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-2022
