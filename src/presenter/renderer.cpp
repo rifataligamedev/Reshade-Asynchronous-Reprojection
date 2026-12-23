@@ -8271,7 +8271,10 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
         list_->SetComputeRootSignature(root_w_.Get());
         compute_root_bound_ = root_w_.Get();
     }
-    list_->SetPipelineState(pso);
+    if (compute_pso_bound_ != pso) {
+        list_->SetPipelineState(pso);
+        compute_pso_bound_ = pso;
+    }
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
     list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
@@ -8287,7 +8290,10 @@ void Renderer::w_dispatch_indirect(ID3D12PipelineState* pso, const void* constan
         list_->SetComputeRootSignature(root_w_.Get());
         compute_root_bound_ = root_w_.Get();
     }
-    list_->SetPipelineState(pso);
+    if (compute_pso_bound_ != pso) {
+        list_->SetPipelineState(pso);
+        compute_pso_bound_ = pso;
+    }
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
     list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
@@ -8345,7 +8351,10 @@ void Renderer::x_dispatch(ID3D12PipelineState* pso, const void* constants, UINT 
         list_->SetComputeRootSignature(root_x_.Get());
         compute_root_bound_ = root_x_.Get();
     }
-    list_->SetPipelineState(pso);
+    if (compute_pso_bound_ != pso) {
+        list_->SetPipelineState(pso);
+        compute_pso_bound_ = pso;
+    }
     // (flags, the last constant, bit 32768: the game's picture is linear scRGB - see seen() in the shaders)
     std::uint32_t c[32];
     std::memcpy(c, constants, sizeof(c));
@@ -10838,6 +10847,7 @@ void Renderer::flush_and_wait() {
     reset_allocator(fence_values_[frame_index_ >= 3 ? 1 : 0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
     compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
     ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
     list_->SetDescriptorHeaps(1, heaps);
 }
@@ -11923,6 +11933,7 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
     reset_allocator(frame_values_[frame_index_]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
     compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
     if (timestamps_) {
         timing_slot_epoch_[frame_index_] = timing_epoch_;
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * 2);
@@ -11969,7 +11980,11 @@ void Renderer::convert(ID3D12Resource* source, DXGI_FORMAT source_format, int sl
     auto& p = private_[target];
     seam_write(target);
     transition(p, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    list_->SetPipelineState(target == kPDepth ? cs_depth_.Get() : cs_color_.Get());
+    ID3D12PipelineState* pso = target == kPDepth ? cs_depth_.Get() : cs_color_.Get();
+    if (compute_pso_bound_ != pso) {
+        list_->SetPipelineState(pso);
+        compute_pso_bound_ = pso;
+    }
     if (compute_root_bound_ != root_.Get()) {
         list_->SetComputeRootSignature(root_.Get());
         compute_root_bound_ = root_.Get();
@@ -12774,6 +12789,7 @@ void Renderer::finish_frame(bool warped, int marker, bool newest) {
         ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
         list_->SetDescriptorHeaps(1, heaps);  // NGX may have bound its own heap
         list_->SetPipelineState(blit_.Get());
+        compute_pso_bound_ = nullptr;  // graphics/third-party presentation work may change the shared PSO state
         list_->SetGraphicsRootSignature(root_.Get());
         std::uint32_t constants[4] = {width_, height_, static_cast<std::uint32_t>(marker), static_cast<std::uint32_t>(present_counter_++)};
         list_->SetGraphicsRoot32BitConstants(0, 4, constants, 0);
@@ -12883,6 +12899,7 @@ void Renderer::stash_source(int set, bool hudless) {
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
     compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
     for (int i = 0; i < 4; ++i) {
         auto& from = split_ && shown_id(kFrom[i]) ? front_[kFrom[i]] : private_[kFrom[i]];
         auto& to = private_[to_set[i]];
@@ -12961,6 +12978,7 @@ std::uint32_t Renderer::warp_rest_blocks() {
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
     compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
     list_->CopyBufferRegion(buffer.Get(), 0, warp_list_.Get(), 0, 4);
     list_->Close();
     ID3D12CommandList* lists[] = {list_.Get()};
@@ -12996,6 +13014,7 @@ bool Renderer::read_back(int which, std::vector<std::uint16_t>& pixels, std::uin
     reset_allocator(fence_values_[0]);
     list_->Reset(allocators_[frame_index_].Get(), nullptr);
     compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
     const auto before = p.state;
     transition(p, D3D12_RESOURCE_STATE_COPY_SOURCE);
     D3D12_TEXTURE_COPY_LOCATION dst{buffer.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
