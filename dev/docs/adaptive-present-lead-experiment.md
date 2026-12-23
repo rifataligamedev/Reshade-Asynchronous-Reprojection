@@ -2,7 +2,7 @@
 
 Branch: `adaptive-present-lead-experiment`
 
-This experiment is integrated into `consolidated-testing` and is selected at runtime with `FW_ADAPTIVE_PRESENT_LEAD=1`. Without that variable, the established controller remains in use.
+This experiment is integrated into `consolidated-testing` and can be switched live from the XPAR menu under **Experimental Performance**. It is off by default; the established controller remains in use unless enabled.
 
 ## Why
 
