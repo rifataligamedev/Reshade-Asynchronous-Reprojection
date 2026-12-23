@@ -396,7 +396,7 @@ public:
             if (timings) timings->translation_classification_ms += std::chrono::duration<double, std::milli>(Clock::now() - classification_start).count();
             if (inliers.size() >= 32) {
                 const auto refit_start = timings ? Clock::now() : Clock::time_point{};
-                e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
+                e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior, 4);
                 if (timings) timings->translation_refit_ms += std::chrono::duration<double, std::milli>(Clock::now() - refit_start).count();
             }
             if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid, sorted_error_scratch_) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
