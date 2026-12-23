@@ -10,7 +10,7 @@ namespace fw {
 inline std::int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
 
 constexpr std::uint32_t kMagic = 0x46574152;  // 'FWAR'
-constexpr std::uint32_t kVersion = 99;  // (99: foreground Raw Input observation; 98: Reflex late-camera experiment; 97: Reflex-style fast gather; 96: adaptive present-lead and tether performance experiments; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
+constexpr std::uint32_t kVersion = 100;  // (100: live input-path status; 99: foreground Raw Input observation; 98: Reflex late-camera experiment; 97: Reflex-style fast gather; 96: adaptive present-lead and tether performance experiments; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
 // (four: the presenter taking one in, one ready, and the add-on writing two - a game that starts its next frame before
 // the last one is presented (its tags and constants come first: Cyberpunk, Enshrouded) has two being written. Three
 // slots, 2026-10-28, dropped 43-55% of their frames before the presenter saw them - the reprojection fed at half the
@@ -286,6 +286,24 @@ struct PresenterStatus {
     // (development, TestBench: the XPAR test game asks HUD learning to start again - its HUD cycle switches how the HUD is drawn;
     // added to the panel's Relearn counter by the add-on)
     std::uint32_t bench_relearn;
+    // What the live input experiments actually did on the latest processed frame.
+    std::uint32_t reflex_fast_gather_active;  // 1: compact gather selected for the latest frame
+    // 0 off; 1 needs fast gather; 2 needs Auto 5; 3 needs the own, non-inverted warp;
+    // 4 waiting for a safe small turn; 5 late update queued; 6 matrix updated;
+    // 7 no newer sample/time to apply; 8 edge budget rejected; 9 matrix update failed.
+    std::uint32_t reflex_late_camera_status;
+};
+enum ReflexLateCameraStatus : std::uint32_t {
+    kLateCameraOff = 0,
+    kLateCameraNeedsFastGather = 1,
+    kLateCameraNeedsAuto5 = 2,
+    kLateCameraNeedsOwnWarp = 3,
+    kLateCameraWaitingForSafeTurn = 4,
+    kLateCameraQueued = 5,
+    kLateCameraUpdated = 6,
+    kLateCameraNoNewSample = 7,
+    kLateCameraEdgeRejected = 8,
+    kLateCameraMatrixFailed = 9
 };
 
 struct HookStats {
