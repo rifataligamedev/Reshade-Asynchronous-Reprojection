@@ -291,17 +291,25 @@ static void background_batch_loses_fast_flick_timing() {
     const double direct_at_4ms = direct.mouse.counts(0.0, 0.004);
     const double batch_at_4ms = batched.mouse.counts(0.0, 0.004);
     const double batch_at_8ms = batched.mouse.counts(0.0, 0.008);
-    std::printf("  background mouse batch: 4 ms flick %.0f counts direct vs %.0f batched; at 8 ms %.0f batched\\n",
+    std::printf("  background mouse batch: 4 ms flick %.0f counts direct vs %.0f batched; at 8 ms %.0f batched\n",
                 direct_at_4ms, batch_at_4ms, batch_at_8ms);
     EXPECT(direct_at_4ms == 12.0, "direct input preserves the completed 4 ms flick");
     EXPECT(batch_at_4ms == 0.0, "background batch has not arrived at 4 ms");
     EXPECT(batch_at_8ms == 12.0, "the combined batch arrives at 8 ms");
-    // Opposite movements inside one OS batch sum to zero. No nonzero WM_INPUT event is forwarded,
-    // so no downstream timing reconstruction can recover either half of the movement.
-    PoseModel reversed;
-    reversed.mouse.set_spread(true);
-    EXPECT(reversed.mouse.counts(0.0, 0.008) == 0.0,
-           "an equal-and-opposite flick/reversal inside one batch is irretrievably cancelled");
+
+    // A +12/-12 flick-and-reversal inside one OS batch sums to zero. The helper forwards no
+    // nonzero event, so the downstream history cannot recover either half of the movement.
+    PoseModel reversal_direct, reversal_batch;
+    reversal_direct.mouse.set_spread(false);
+    reversal_batch.mouse.set_spread(true);
+    for (int i = 1; i <= 4; ++i) reversal_direct.mouse.add(i * 0.001, 3, 0);
+    for (int i = 5; i <= 8; ++i) reversal_direct.mouse.add(i * 0.001, -3, 0);
+    EXPECT(reversal_direct.mouse.counts(0.0, 0.004) == 12.0,
+           "the direct stream preserves the first half of the flick/reversal");
+    EXPECT(reversal_direct.mouse.counts(0.0, 0.008) == 0.0,
+           "the direct stream records the reversal and returns to zero");
+    EXPECT(reversal_batch.mouse.counts(0.0, 0.008) == 0.0,
+           "the merged zero-delta batch loses the entire flick/reversal");
 }
 
 static void input_turn_matches_camera() {
