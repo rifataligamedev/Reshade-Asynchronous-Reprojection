@@ -8332,9 +8332,8 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
     }
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
-    list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
-    // t6 is unused by the warp entry points. Reuse that slot for the gather's structured buffer
-    // so the existing root signature and per-dispatch descriptor-copy cost stay unchanged.
+    // t6 is unused by the warp entry points. Write the gather's structured-buffer descriptor
+    // before table() snapshots the staging descriptors into this frame's shader-visible bank.
     if (pso == cs_own_warp_gather_.Get() && table == kWWarp && reflex_gather_buf_) {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
         sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
@@ -8343,6 +8342,7 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
         device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
                                            cpu(note_desc(kWSrv(table) + 6, reflex_gather_buf_.Get())));
     }
+    list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
     list_->SetComputeRootDescriptorTable(3, this->table(kWUav(table), 2));
     if (g_profile.skips(pso)) return;  // (development, FW_SKIP)
     g_profile.before(device_.Get(), list_.Get());
