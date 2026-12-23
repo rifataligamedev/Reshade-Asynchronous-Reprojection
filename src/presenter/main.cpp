@@ -3050,26 +3050,49 @@ void render_thread() {
                 // Keep the original prediction if it would exceed Auto 5's edge budget or leave the small-turn path.
                 if (!unmoved && warped && settings.reflex_late_camera && settings.reflex_fast_gather &&
                     settings.auto_prediction == 5 && !settings.invert_warp && late_edge_ready) {
-                    const double elapsed = std::clamp(now_seconds() - camera_sample_wall, 0.0, 0.003);
+                    // Low-overhead opt-in telemetry: determine whether the late latch is starved by Auto 5's
+                    // slew cap, has no elapsed input window, is edge-limited, or fails to update the mapped matrix.
+                    struct LateStats {
+                        double since = 0.0, advanced_ms = 0.0;
+                        std::uint64_t eligible = 0, no_budget = 0, no_window = 0, edge_rejected = 0, matrix_failed = 0, updated = 0;
+                    };
+                    static LateStats stats;
+                    const double sample_wall = now_seconds();
+                    if (stats.since == 0.0) stats.since = sample_wall;
+                    ++stats.eligible;
+                    const double elapsed = std::clamp(sample_wall - camera_sample_wall, 0.0, 0.003);
                     const double late_step = std::min(elapsed, late_slew_remaining);  // stay within Auto 5's existing +0.25 ms/refresh slew
                     const double late_time = std::min(t_camera + now_ahead + late_step, late_max_time);
-                    if (late_time > t_camera + now_ahead + 1e-6) {
+                    if (late_slew_remaining <= 1e-6) ++stats.no_budget;
+                    else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
+                    else {
                         Prediction late = g_app.model.predict(late_time);
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
-                        if (settings.edge_unlimited || (late_x <= late_limit_x && late_y <= late_limit_y)) {
+                        if (!settings.edge_unlimited && (late_x > late_limit_x || late_y > late_limit_y)) ++stats.edge_rejected;
+                        else {
                             Mat4 late_m = clip_source_to_target(projection, view_matrix(source_basis, origin, z_sign),
                                                                  view_matrix(late.camera, origin, z_sign));
                             if (renderer.update_reflex_gather_matrix(late_m.data())) {
-                                static bool logged_reflex_late = false;
-                                if (!logged_reflex_late) { logf("XPAR: Reflex-style late camera sample updated the current warp matrix"); logged_reflex_late = true; }
+                                ++stats.updated;
+                                stats.advanced_ms += (late_time - (t_camera + now_ahead)) * 1000.0;
                                 m = late_m;
                                 p = late;
                                 applied = late;
                                 now_ahead = late_time - t_camera;
                                 g_app.model.set_display_ahead(now_ahead);
-                            }
+                            } else ++stats.matrix_failed;
                         }
+                    }
+                    if (sample_wall - stats.since >= 5.0) {
+                        logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, edge rejected %llu, matrix update failed %llu",
+                             sample_wall - stats.since, static_cast<unsigned long long>(stats.eligible),
+                             static_cast<unsigned long long>(stats.updated),
+                             stats.updated ? stats.advanced_ms / stats.updated : 0.0,
+                             static_cast<unsigned long long>(stats.no_budget), static_cast<unsigned long long>(stats.no_window),
+                             static_cast<unsigned long long>(stats.edge_rejected), static_cast<unsigned long long>(stats.matrix_failed));
+                        stats = LateStats{};
+                        stats.since = sample_wall;
                     }
                 }
                 if (!unmoved && warped) { fill_cam = p.camera; fill_cam_ok = generated < 0; }
