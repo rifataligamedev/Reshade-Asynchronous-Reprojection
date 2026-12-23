@@ -1111,19 +1111,11 @@ void render_thread() {
         g_app.running = false; PostMessageW(g_app.overlay, WM_CLOSE, 0, 0); return;
     }
     logf("renderer ready %ux%u, queue priority %s; %s", w, h, renderer.queue_priority(), renderer.shader_report().c_str());
-    // Experimental exact span-search acceleration. Keep the established shader as the default until
-    // the optional kernels have been measured on a range of real GPUs.
-    {
-        wchar_t span_pyramid_env[8]{};
-        const bool enable_span_pyramid = GetEnvironmentVariableW(L"FW_TETHER_SPAN_PYRAMID", span_pyramid_env, 8) &&
-                                         span_pyramid_env[0] == L'1';
-        if (enable_span_pyramid) {
-            if (renderer.set_tether_span_pyramid(true))
-                logf("continuous-warp span pyramid enabled (experimental; exact-result path)");
-            else
-                logf("continuous-warp span pyramid unavailable; using the established span search");
-        }
-    }
+    // Prepare the optional span-pyramid pipelines before the user can toggle them in the menu.
+    const bool tether_span_pyramid_available = renderer.set_tether_span_pyramid(true);
+    renderer.set_tether_span_pyramid(false);
+    if (!tether_span_pyramid_available)
+        logf("continuous-warp span pyramid unavailable; using the established span search");
     // The game's ReShade effects on the picture (Settings::reshade_on_output, output_effects.hpp) - as the setting is at the start; not
     // inside the game (its own ReShade is there).
     std::uint32_t fx_state = 0;
@@ -1424,11 +1416,7 @@ void render_thread() {
         std::int64_t last_stats_qpc = 0, last_stats_sync_qpc = 0;
         UINT last_stats_present_count = 0, last_stats_sync_refresh = 0;
     } auto_lead;
-    // Keep the faster controller opt-in until it has been measured on real Windows/GPU workloads.
-    const bool adaptive_present_lead_experiment = [] {
-        wchar_t value[8]{};
-        return GetEnvironmentVariableW(L"FW_ADAPTIVE_PRESENT_LEAD", value, 8) && value[0] == L'1';
-    }();
+    // Controller mode is read from shared settings every loop, so the menu can switch it live.
     struct PlannedFrame { std::int64_t submit = 0, tick = 0; };
     PlannedFrame planned[16];
     int planned_at = 0;
@@ -1462,6 +1450,21 @@ void render_thread() {
             sh.presenter.pid = static_cast<LONG>(GetCurrentProcessId());
         }
         Settings settings = sh.settings;
+        // Apply the menu-controlled experiments live. Optional pipelines are prepared at renderer startup.
+        static bool span_pyramid_active = false;
+        if (settings.tether_span_pyramid != 0 && !tether_span_pyramid_available) {
+            sh.settings.tether_span_pyramid = 0;
+            settings.tether_span_pyramid = 0;
+        } else if ((settings.tether_span_pyramid != 0) != span_pyramid_active) {
+            if (renderer.set_tether_span_pyramid(settings.tether_span_pyramid != 0))
+                span_pyramid_active = settings.tether_span_pyramid != 0;
+            else {
+                sh.settings.tether_span_pyramid = 0;
+                settings.tether_span_pyramid = 0;
+                logf("continuous-warp span pyramid could not be enabled; using the established span search");
+            }
+        }
+        renderer.set_tether_fine_fast(settings.tether_fine_fast != 0);
         // (the memory guard: what it let go of stays off - see MemoryGuard)
         // (reprojection turned back on while the guard holds something back: a retry - everything back, checked again at once;
         // MemoryGuard::retry - VramRetryOnToggle=0 turns it off)
@@ -2422,7 +2425,7 @@ void render_thread() {
         // per refresh (a new target is always a later vblank than the previous one).
         if (settings.present_lead_auto && vblank.valid()) {
             const double d = auto_lead.target_ms - auto_lead.lead_ms;
-            auto_lead.lead_ms += std::clamp(d, -0.01, adaptive_present_lead_experiment ? 0.08 : 0.03);  // faster upward response is opt-in
+            auto_lead.lead_ms += std::clamp(d, -0.01, settings.adaptive_present_lead ? 0.08 : 0.03);  // faster upward response is opt-in
         }
         const double lead_ms = settings.present_lead_auto ? auto_lead.lead_ms : double(settings.present_lead_ms);
         const bool paced = lead_ms > 0 && vblank.valid();
@@ -3338,7 +3341,7 @@ void render_thread() {
                 }
             }
             // The faster response experiment halves the measurement window; the established controller remains the default.
-            const int matched_window = adaptive_present_lead_experiment ? 60 : 120;
+            const int matched_window = settings.adaptive_present_lead ? 60 : 120;
             if (auto_lead.matched >= matched_window) {
                 int mode = 0;
                 for (int k = 1; k < 8; ++k) if (auto_lead.refreshes[k] > auto_lead.refreshes[mode]) mode = k;
@@ -3351,7 +3354,7 @@ void render_thread() {
                 bool ready_percentile_valid = false;
                 if (auto_lead.ready.size() >= 60) {
                     auto& v = auto_lead.ready;
-                    const std::size_t percentile = adaptive_present_lead_experiment ? 95 : 99;
+                    const std::size_t percentile = settings.adaptive_present_lead ? 95 : 99;
                     const std::size_t k = std::min(v.size() - 1, v.size() * percentile / 100);
                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
                     ready_percentile_ms = v[k];
