@@ -244,6 +244,8 @@ public:
     PassTimes take_pass_times() { const PassTimes t = pass_times_; pass_times_ = {}; return t; }
     // Debug: tints the no-warp mask and the HUD score onto the warped output (call after Latewarp).
     void tint_mask();
+    // Rebind XPAR's descriptor heap and invalidate cached compute state after third-party command-list work (e.g. NGX).
+    void restore_compute_state_after_external_work();
     // FrameWarp's own warp engine (experimental): writes the warped output like Latewarp would.
     // source_to_target maps the rendered frame's clip space (with depth) to the displayed camera's (row vectors).
     // memory: what the warp uncovers beside held pixels and at the frame's edges comes from the background
