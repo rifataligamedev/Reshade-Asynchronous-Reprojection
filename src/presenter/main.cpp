@@ -3090,6 +3090,9 @@ void render_thread() {
             } else {
                 warped = latewarp.evaluate(list, inputs, first_eval, view_matrix(p.camera, origin, z_sign),
                                            view_matrix(source_basis, origin, z_sign), projection);
+                // NGX may replace the command list's descriptor heap and compute state.
+                // Restore XPAR's bindings before tint_mask or any later presenter dispatch.
+                renderer.restore_compute_state_after_external_work();
             }
             if (warped) first_eval = false;
             if (warped && settings.show_mask && inputs.no_warp_mask) renderer.tint_mask();
