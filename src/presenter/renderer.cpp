@@ -3765,7 +3765,7 @@ Texture2D<uint> ow_out_tiles_t : register(t10); // (ow_dev 16: the HUD layer's 8
 Texture2D<float4> ow_layer_t : register(t11);  // sight reticles: the layer on the glass (cs_ret_layer)
 Texture2D<uint> ow_claims_t : register(t12);   // forward splat: the claims on the displayed spots (cs_warp_claim)
 Texture2D<float2> ow_memz_t : register(t13);   // background memory's depth (flag 64), and where its content lies (see mem_off)
-StructuredBuffer<float4> ow_late_gather_t : register(t31);  // per-frame inverse homography, updated before queue submission
+StructuredBuffer<float4> ow_late_gather_t : register(t6);  // per-frame inverse homography; t6 is unused by the warp entry points
 // How much the layer covers the glass at a spot: 0 up to faint glow, 1 on the reticle itself.
 float ow_cover(float4 l) { return saturate((max(max(l.r, l.g), l.b) - 0.03) / 0.2); }
 RWTexture2D<float4> ow_out_u : register(u0);
@@ -7428,8 +7428,7 @@ enum WTable : UINT { kWWarp, kWShown, kWJoinInit, kWJoinAB, kWJoinBA, kWJoinFina
                      kWStenGrowInit, kWStenGrowAB, kWStenGrowBA, kWStenAge, kWStenClose, kWStenComp, kWStenPrune, kWStenLuma, kWStenElig, kWStenFringe, kWStenFringeApply, kWTetherInit, kWTetherAB, kWTetherBA, kWTetherFinal, kWTetherPick, kWTetherReach0, kWTetherReachAB, kWTetherReachBA, kWFitSums, kWFitTotal, kWTetherNeed, kWTetherSpan, kWPush, kWTables };
 constexpr UINT kWSrv(UINT table) { return kW + table * kWTableSize; }
 constexpr UINT kWUav(UINT table) { return kW + table * kWTableSize + kWSrvCount; }
-constexpr UINT kWLateSrv = kW + kWTables * kWTableSize;  // separate t31 SRV, used only by the compact gather PSO
-constexpr UINT kHeapSize = kWLateSrv + 1;
+constexpr UINT kHeapSize = kW + kWTables * kWTableSize;
 // (every descriptor is written into a heap the shaders do not see, and each dispatch binds its own copy of its table, made as it
 // is recorded, in the bank of its command allocator: a warp still running on the GPU kept reading the table the next one rewrote,
 // and swap_shown rewrote the per-texture ones - D3D12 wants a bound descriptor unchanged until the GPU is past it. A bank is used
@@ -8094,14 +8093,12 @@ bool Renderer::create_pipelines(std::string& error) {
     }
     // The XPAR warp and the moving objects: the same 32 constants (b0), 20 more (b1), 14 SRVs, 2 UAVs.
     D3D12_DESCRIPTOR_RANGE wsrv{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kWSrvCount, 0, 0, 0};
-    D3D12_DESCRIPTOR_RANGE wlate{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 31, 0, 0};
-    D3D12_ROOT_PARAMETER wp[5]{};
+    D3D12_ROOT_PARAMETER wp[4]{};
     wp[0] = xp[0];
     wp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; wp[1].Constants = {1, 0, kWConstants};
     wp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; wp[2].DescriptorTable = {1, &wsrv};
     wp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; wp[3].DescriptorTable = {1, &xuav};
-    wp[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; wp[4].DescriptorTable = {1, &wlate};
-    D3D12_ROOT_SIGNATURE_DESC wrs{5, wp, 1, &linear, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    D3D12_ROOT_SIGNATURE_DESC wrs{4, wp, 1, &linear, D3D12_ROOT_SIGNATURE_FLAG_NONE};
     blob.Reset(); err.Reset();
     if (FAILED(D3D12SerializeRootSignature(&wrs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)) ||
         FAILED(device_->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_w_)))) {
@@ -8336,15 +8333,15 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
     list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
-    // Keep the per-frame matrix in a separate t31 table so ordinary warp dispatches do not
-    // copy five extra descriptors or change their established table layout.
+    // t6 is unused by the warp entry points. Reuse that slot for the gather's structured buffer
+    // so the existing root signature and per-dispatch descriptor-copy cost stay unchanged.
     if (pso == cs_own_warp_gather_.Get() && table == kWWarp && reflex_gather_buf_) {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
         sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
         sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         sd.Buffer.FirstElement = 0; sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
-        device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd, cpu(note_desc(kWLateSrv, reflex_gather_buf_.Get())));
-        list_->SetComputeRootDescriptorTable(4, this->table(kWLateSrv, 1));
+        device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
+                                           cpu(note_desc(kWSrv(table) + 6, reflex_gather_buf_.Get())));
     }
     list_->SetComputeRootDescriptorTable(3, this->table(kWUav(table), 2));
     if (g_profile.skips(pso)) return;  // (development, FW_SKIP)
