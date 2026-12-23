@@ -32,8 +32,9 @@ target_include_directories(fw_options INTERFACE src)
 add_library(FrameWarpAddon SHARED src/addon/addon.cpp src/addon/foreground_mouse.cpp src/addon/producer.cpp src/addon/vk_transport.cpp src/addon/streamline_hooks.cpp
             src/addon/ngx_hooks.cpp src/addon/ffx_hooks.cpp src/addon/reshade_feed.cpp src/addon/output_effects.cpp src/addon/depth_choice.cpp src/addon/ui_probe.cpp src/addon/mv_probe.cpp src/addon/camera_search.cpp src/addon/ui_layer.cpp src/addon/shader_scan.cpp src/addon/hud_learn.cpp src/addon/game_probe.cpp src/addon/frame_cap.cpp src/addon/fault_log.cpp src/common/inline_hook.cpp)
 target_link_libraries(FrameWarpAddon PRIVATE fw_options d3d12 dxgi d3dcompiler user32 ole32 oleaut32 advapi32)
-# Symbols (FrameWarp.pdb, kept in the build folder): the fault log's offsets resolve to functions and lines (fault_log.cpp)
-target_compile_options(FrameWarpAddon PRIVATE /Zi)
+# Keep debug symbols in the object files so MSVC compiler-cache hits are reusable.
+# The linker still emits FrameWarp.pdb via /DEBUG for fault-log symbol resolution.
+target_compile_options(FrameWarpAddon PRIVATE /Z7)
 target_link_options(FrameWarpAddon PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 # NGX headers only (no library); Khronos Vulkan headers for Vulkan games.
 target_include_directories(FrameWarpAddon SYSTEM PRIVATE third_party/reshade/include third_party/imgui third_party/vulkan/include "${FW_NGX_INCLUDE}")
@@ -127,8 +128,8 @@ if(BUILD_TESTING)
   add_test(NAME fourth_pattern COMMAND fourth_pattern_tests)
   add_executable(sl_read_tests tests/sl_read_tests.cpp)
   target_link_libraries(sl_read_tests PRIVATE fw_options)
-  target_include_directories(sl_read_tests PRIVATE src)
   add_test(NAME sl_read COMMAND sl_read_tests)
+  target_include_directories(sl_read_tests PRIVATE src)
   add_executable(memory_guard_tests tests/memory_guard_tests.cpp)
   target_link_libraries(memory_guard_tests PRIVATE fw_options)
   target_include_directories(memory_guard_tests PRIVATE src)
