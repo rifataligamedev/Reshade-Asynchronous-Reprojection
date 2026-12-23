@@ -303,7 +303,7 @@ public:
             auto& valid = valid_scratch_;
             valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
-            valid = without_carried(valid);
+            without_carried_in_place(valid, carried_depth_scratch_);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
             auto error = [&](const MotionSample& p) {
@@ -332,7 +332,7 @@ public:
             auto& valid = valid_scratch_;
             valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
-            valid = without_carried(valid);
+            without_carried_in_place(valid, carried_depth_scratch_);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
             double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
@@ -460,6 +460,23 @@ public:
         std::vector<MotionSample> out;
         for (const auto& p : s) if (p.depth < cut) out.push_back(p);
         return out;
+    }
+
+    // Same carried-weapon filter as without_carried(), but compact the caller's
+    // reusable vector in place. The common no-gap case now avoids copying every sample.
+    static void without_carried_in_place(std::vector<MotionSample>& s, std::vector<float>& depths) {
+        depths.clear();
+        for (const auto& p : s) depths.push_back(p.depth);
+        if (depths.size() < 32) return;
+        std::sort(depths.begin(), depths.end(), std::greater<float>());
+        const float kNear = 1.0f / 16.0f;
+        std::size_t n = 0;
+        while (n + 1 < depths.size() && depths[n] > kNear && depths[n + 1] * 4.0f >= depths[n]) ++n;
+        if (depths[n] <= kNear) return;
+        ++n;
+        if (n >= depths.size() / 2 || depths[n] * 4.0f >= depths[n - 1]) return;
+        const float cut = depths[n - 1];
+        s.erase(std::remove_if(s.begin(), s.end(), [cut](const MotionSample& p) { return p.depth >= cut; }), s.end());
     }
 
     // The median error of a turn and a move over these samples (px).
@@ -636,7 +653,7 @@ private:
             auto& valid = valid_scratch_;
             valid.clear();
             for (const auto& p : all) if (p.valid > 0.5f) valid.push_back(p);
-            valid = without_carried(valid);
+            without_carried_in_place(valid, carried_depth_scratch_);
             const std::size_t step = std::max<std::size_t>(1, valid.size() / 900);
             for (std::size_t i = 0; i < valid.size(); i += step) some.push_back(valid[i]);
         }
@@ -887,7 +904,7 @@ private:
     bool last_rejected_ = false;
 
     // Retain capacity between frames so steady-state updates reuse their sample/median arrays.
-    std::vector<float> depth_scratch_;
+    std::vector<float> depth_scratch_, carried_depth_scratch_;
     std::vector<MotionSample> distant_scratch_, inlier_scratch_, valid_scratch_;
     std::vector<double> error_scratch_, sorted_error_scratch_;
 };
