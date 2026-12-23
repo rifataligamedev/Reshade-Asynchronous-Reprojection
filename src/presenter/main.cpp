@@ -3361,11 +3361,14 @@ void render_thread() {
             if (tm.valid && tm.submit != timing_seen) {
                 timing_seen = tm.submit;
                 for (const auto& pf : planned)
-                    if (pf.submit == tm.submit && tm.gpu_end > pf.tick) {
+                    if (pf.submit == tm.submit) {
                         const double qpc_to_ms = 1000.0 / double(g_qpc_frequency);
+                        // Keep early completions too: negative ready time is real headroom before
+                        // the planned wake-up, not a missing sample. Omitting it biases the
+                        // percentile toward late frames and prevents the lead from shrinking
+                        // when the GPU consistently finishes early.
                         auto_lead.ready.push_back(double(tm.gpu_end - pf.tick) * qpc_to_ms);
-                        if (tm.submit >= pf.tick)
-                            auto_lead.cpu_submit.push_back(double(tm.submit - pf.tick) * qpc_to_ms);
+                        auto_lead.cpu_submit.push_back(double(tm.submit - pf.tick) * qpc_to_ms);
                         if (tm.gpu_start >= tm.submit)
                             auto_lead.gpu_queue.push_back(double(tm.gpu_start - tm.submit) * qpc_to_ms);
                         if (tm.gpu_end >= tm.gpu_start)
@@ -3442,9 +3445,10 @@ void render_thread() {
                     auto_lead.gpu_exec_p95_ms = percentile_ms(auto_lead.gpu_exec, 95);
                     auto_lead.gpu_exec_p99_ms = percentile_ms(auto_lead.gpu_exec, 99);
                     auto_lead.timing_samples = static_cast<std::uint32_t>(auto_lead.ready.size());
-                    ready_percentile_valid = ready_percentile_ms >= 0.0;
-                    if (ready_percentile_valid)
-                        auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
+                    // A negative percentile means the GPU usually finishes before the planned
+                    // wake-up. It is valid headroom and should lower the target, not be discarded.
+                    ready_percentile_valid = true;
+                    auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
                     // Keep collecting if fewer than 60 usable timing samples were available;
                     // this preserves the controller's original minimum-sample behavior.
                     auto_lead.ready.clear();
