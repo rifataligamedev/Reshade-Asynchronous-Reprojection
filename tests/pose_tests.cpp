@@ -233,6 +233,50 @@ static void prediction_is_accurate_and_continuous() {
 // The turn the input explains between two frames (the follow share's reference, Settings::share_from_input) is the camera's
 // turn between them when only the mouse turns it; and the camera turned back by it gives the same clip-space turn as the true
 // previous camera (signs and axes as main.cpp builds it).
+// A deliberately hostile input trace: settle, turn steadily, reverse instantly, then stop.
+// Keep this as a measured characterization first; the printed reversal error becomes the baseline
+// for confidence-aware horizon experiments without prematurely baking in a tuning target.
+static void prediction_handles_abrupt_reversal() {
+    PoseModel model;
+    Game g; g.model = &model;
+    for (int i = 0; i < 20000; ++i) g.step(pattern_x(g.t), pattern_y(g.t));  // learn the camera response
+    for (int i = 0; i < 1200; ++i) g.step(0, 0);                            // let the camera settle
+
+    const double start = g.t;
+    double sse = 0, hold_sse = 0, peak_reversal_error = 0;
+    int n = 0, reversal_n = 0;
+    for (int i = 0; i < 2400; ++i) {
+        const double elapsed = g.t - start;
+        long dx = 0;
+        if (i % 8 == 0) {
+            if (elapsed < 0.4) dx = 6;          // steady turn
+            else if (elapsed < 0.8) dx = -6;     // abrupt reversal
+        }
+        g.step(dx, 0);
+        if (i % 8 != 0) continue;                // inspect at 125 Hz
+        const Prediction p = model.predict(g.t);
+        const double shown = model.source_theta(0) + p.yaw;
+        const double truth = g.truth_at(g.last_sim + p.horizon, 0);
+        const double hold = model.source_theta(0);
+        const double error = shown - truth;
+        sse += error * error;
+        hold_sse += (hold - truth) * (hold - truth);
+        ++n;
+        const double since_reversal = g.t - (start + 0.4);
+        if (since_reversal >= 0.0 && since_reversal <= 0.15) {
+            peak_reversal_error = std::max(peak_reversal_error, std::fabs(error));
+            ++reversal_n;
+        }
+        EXPECT(std::isfinite(shown) && std::isfinite(truth) && std::isfinite(p.horizon),
+               "reversal prediction remains finite");
+    }
+    const double rms = std::sqrt(sse / std::max(n, 1));
+    const double hold_rms = std::sqrt(hold_sse / std::max(n, 1));
+    std::printf("  abrupt reversal: tracking rms %.2f mrad vs hold %.2f mrad; peak first-150ms reversal error %.2f mrad (%d samples)\n",
+                rms * 1000, hold_rms * 1000, peak_reversal_error * 1000, reversal_n);
+    EXPECT(reversal_n >= 10, "reversal window sampled (%d)", reversal_n);
+}
+
 static void input_turn_matches_camera() {
     PoseModel model;
     Game g; g.model = &model;
@@ -694,6 +738,7 @@ int main() {
     for (int c = 0; c < 5; ++c) fit_unsmoothed_camera(c);
     fit_unsmoothed_camera(1, false);
     prediction_is_accurate_and_continuous();
+    prediction_handles_abrupt_reversal();
     input_turn_matches_camera();
     driving_keeps_gain();
     cursor_gate_blocks_mouse();
