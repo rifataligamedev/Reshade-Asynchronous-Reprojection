@@ -10902,7 +10902,7 @@ bool Renderer::update_reflex_gather_matrix(const float source_to_target[16]) {
     return true;
 }
 
-void Renderer::execute() {
+void Renderer::execute(std::int64_t* submit_qpc) {
     if (const int n = pass_count_[frame_index_]; n > 0 && pass_stamps_)
         list_->ResolveQueryData(pass_stamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * kPassStamps, n, pass_readback_.Get(),
                                 UINT64(frame_index_) * kPassStamps * 8);
@@ -10979,6 +10979,14 @@ void Renderer::execute() {
         gate_requested_ = std::max(gate_requested_, target);
         gate_last_end_ = s0 + span;
         ++gate_gaps_[k];
+    }
+    // Capture the refresh submission at the actual queue handoff, after command-list
+    // closing and queue-wait setup. This makes GPU-start minus submit a real queue-delay
+    // measurement instead of mixing in CPU-side submission preparation.
+    if (submit_qpc) {
+        LARGE_INTEGER qpc; QueryPerformanceCounter(&qpc);
+        *submit_qpc = qpc.QuadPart;
+        last_submit_qpc_ = qpc.QuadPart;
     }
     ID3D12CommandList* lists[] = {list_.Get()};
     q->ExecuteCommandLists(1, lists);
@@ -13017,15 +13025,7 @@ void Renderer::finish_frame(bool warped, int marker, bool newest) {
     // The game's ReShade effects (output_effects.hpp): its own work for the picture first - on the queue before this list, so what it
     // draws on the back buffer (its splash) is covered by the final pass - then the effects on the finished picture.
     if (fx_) fx_->before_final_pass();
-    // Timestamp immediately before ExecuteCommandLists, not after it. The latter can
-    // already be later than the GPU's first timestamp on a fast queue, corrupting the
-    // CPU-submit -> GPU-start interval used to diagnose deadline pressure.
-    {
-        LARGE_INTEGER q; QueryPerformanceCounter(&q);
-        submit_qpc_[frame_index_] = q.QuadPart;
-        last_submit_qpc_ = q.QuadPart;
-    }
-    execute();
+    execute(&submit_qpc_[frame_index_]);
     if (bench_fence) queue_->Signal(bench_fence, bench_value);
     if (fx_) fx_->after_final_pass(back.Get(), index, swap_format_);
     signal_refresh();  // (the intake pieces waiting for this refresh go once its warp is done)
