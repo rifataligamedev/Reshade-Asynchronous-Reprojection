@@ -2800,6 +2800,8 @@ void render_thread() {
             if (settings.auto_prediction != 7) zero_offset_set = false;
             g_app.model.set_position_clock(t_camera);
             Prediction p = g_app.model.predict(t_camera);
+            double late_max_time = 0.0, late_limit_x = 0.0, late_limit_y = 0.0, late_sx = 0.0, late_sy = 0.0;
+            bool late_edge_ready = false;
             // Camera as of now (Auto latency 5): Auto's camera moved forward to this moment, the mouse up to now
             // through the learned model - as far as the uncovered edge allows: no more of the screen than
             // edge_limit_pct of its width beyond what Auto's own camera uncovers (bisection on the time; the
@@ -2817,6 +2819,8 @@ void render_thread() {
                 auto edge_y = [&](const Prediction& q) { return 0.5 * std::tan(std::min(std::fabs(q.pitch), 1.4)) * sy; };
                 const double extra = std::max(0.0f, settings.edge_limit_pct) / 100.0;
                 const double limit_x = edge_x(p) + extra, limit_y = edge_y(p) + extra;
+                late_max_time = t_camera + ahead; late_limit_x = limit_x; late_limit_y = limit_y; late_sx = sx; late_sy = sy;
+                late_edge_ready = true;
                 auto within = [&](const Prediction& q) { return edge_x(q) <= limit_x && edge_y(q) <= limit_y; };
                 double allowed = ahead;
                 if (!settings.edge_unlimited && !within(g_app.model.predict(t_camera + ahead))) {
@@ -2903,6 +2907,7 @@ void render_thread() {
             if (g_app.model.paced_last()) ++log_paced;
             if (settings.invert_warp) p.camera = apply_rotation(source_basis, g_app.model.world_up(), -p.yaw, -p.pitch, source_basis.pos);
             applied = p;
+            const double camera_sample_wall = now_seconds();  // the late sample advances only the small-turn gather path
             const Vec3 origin = source_basis.pos;
             Mat4 projection;
             std::memcpy(projection.data(), source_camera.view_to_clip, sizeof(projection));
@@ -3021,6 +3026,30 @@ void render_thread() {
                 warped = unmoved || renderer.own_warp(source, settings.use_ui_tags != 0, inputs.no_warp_mask != nullptr, m.data(), inputs.depth_inverted,
                                                      settings.background_memory != 0, generated,
                                                      settings.edge_fill == 1, input_part ? m_input.data() : nullptr);
+                // Reflex-style late latch: the command list is recorded but not submitted yet. Re-predict from
+                // newer raw input, then overwrite this frame's mapped matrix slot before finish_frame submits it.
+                // Keep the original prediction if it would exceed Auto 5's edge budget or leave the small-turn path.
+                if (!unmoved && warped && settings.reflex_late_camera && settings.reflex_fast_gather &&
+                    settings.auto_prediction == 5 && !settings.invert_warp && late_edge_ready) {
+                    const double elapsed = std::clamp(now_seconds() - camera_sample_wall, 0.0, 0.003);
+                    const double late_time = std::min(t_camera + now_ahead + elapsed, late_max_time);
+                    if (late_time > t_camera + now_ahead + 1e-6) {
+                        Prediction late = g_app.model.predict(late_time);
+                        const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
+                        const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
+                        if (settings.edge_unlimited || (late_x <= late_limit_x && late_y <= late_limit_y)) {
+                            Mat4 late_m = clip_source_to_target(projection, view_matrix(source_basis, origin, z_sign),
+                                                                 view_matrix(late.camera, origin, z_sign));
+                            if (renderer.update_reflex_gather_matrix(late_m.data())) {
+                                m = late_m;
+                                p = late;
+                                applied = late;
+                                now_ahead = late_time - t_camera;
+                                g_app.model.set_display_ahead(now_ahead);
+                            }
+                        }
+                    }
+                }
                 if (!unmoved && warped) { fill_cam = p.camera; fill_cam_ok = generated < 0; }
                 // Sequence recording: the first refresh drawn for each game frame shown, as drawn - and its warp's inputs, for
                 // seq_replay FW_MATCH to draw it again from the clip (see Renderer::record_output)
