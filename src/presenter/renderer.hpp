@@ -982,7 +982,7 @@ private:
     int tether_fill_ = 7;  // (set_tether_fill: steady across game frames - the default since 2026-11-29, the user's pick after the games)  // (the span tiles bound for the warp's test, its block - see ow_tether_quiet)
     std::uint64_t speed_serial_ = ~0ull;  // (set_tether_by_speed: the shown frame the blocks were decided for)
     float speed_last_v_ = 0.0f, speed_frame_v_ = 0.0f;  // (the view's move at the last warp; at the frame before's last, for this frame)
-    std::array<std::pair<PrivateId, bool>, 27> warp_srv_ = {};  // (the warp table's SRVs as last set - set_x_srv)
+    std::array<std::pair<PrivateId, bool>, 32> warp_srv_ = {};  // (the warp table's SRVs as last set - set_x_srv)
     float claims_matrix_[16] = {};
     bool orbit_centre_turn_ = false, orbit_kind_ = true, share_orbit_ = false, projection_changed_ = false, zoom_freeze_ = true, ui8_force_ = false, flow_stamps_ = false, share_stamps_ = false;
     bool behind_own_share_ = false, tether_ = true, pass_limits_ = true, blend_near_movers_ = true, tether_span_pyramid_ = false, tether_fine_fast_ = false;
