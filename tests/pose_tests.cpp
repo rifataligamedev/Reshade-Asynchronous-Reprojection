@@ -294,6 +294,16 @@ static void foreground_mouse_ring_preserves_packets() {
            "foreground mouse ring preserves the reversal packet and timestamp");
 }
 
+static void spread_mode_change_resets_gap_estimate() {
+    MouseHistory history;
+    for (int i = 0; i < 9; ++i) history.add(i * 0.008, 1, 0);
+    EXPECT(history.try_add(1.0, 5, 0, false), "foreground input can be added without waiting for the history lock");
+    EXPECT(history.try_add(1.008, 1, 0, true), "fallback input can restore spread mode");
+    history.add(2.0, 5, 0);
+    EXPECT(history.counts(0, 1.99, 1.995) == 0,
+           "switching input timing modes clears the previous source's interval estimate");
+}
+
 static void background_batch_loses_fast_flick_timing() {
     PoseModel direct, batched;
     direct.mouse.set_spread(false);
@@ -789,6 +799,7 @@ int main() {
     prediction_handles_abrupt_reversal();
     foreground_mouse_ring_preserves_packets();
     background_batch_loses_fast_flick_timing();
+    spread_mode_change_resets_gap_estimate();
     input_turn_matches_camera();
     driving_keeps_gain();
     cursor_gate_blocks_mouse();

@@ -498,7 +498,6 @@ inline void push_event(Shared* s, EventKind kind, std::uint64_t frame, std::uint
 }
 
 inline std::wstring map_name(DWORD pid) { return L"Local\\FrameWarp_" + std::to_wstring(pid); }
-inline std::wstring foreground_mouse_event_name(DWORD pid) { return L"Local\\FrameWarpForegroundMouse_" + std::to_wstring(pid); }
 inline std::wstring object_name(DWORD pid, std::uint64_t session, const wchar_t* what, int slot = -1, int tex = -1,
                                 std::uint32_t generation = 0) {
     std::wstring s = L"Local\\FrameWarp_" + std::to_wstring(pid) + L"_" + std::to_wstring(session) + L"_" + what;

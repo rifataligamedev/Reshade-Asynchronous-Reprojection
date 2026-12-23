@@ -108,6 +108,7 @@ struct App {
 // producer the same way)
 App& g_app = *new App;
 std::mutex g_mouse_source_mutex;
+bool g_mouse_foreground_mode = false;  // guarded by g_mouse_source_mutex
 
 // Sequence recording (development, Ctrl+Shift+F8 with "Record detailed diagnostics" ticked): every game frame the presenter
 // takes in - its picture shrunk to about 1080 lines, depth, motion vectors, the HUD layer's coverage - and per frame the
@@ -1443,6 +1444,51 @@ void render_thread() {
     std::uint32_t log_presents = 0, capped_windows = 0;
     double log_since = now_seconds();
 
+    LONG64 foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+    bool foreground_mouse_announced = false;
+    auto drain_foreground_mouse = [&]() {
+        if (g_app.shadow || g_app.game_intake) return;
+        if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
+            const LONG64 current = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+            if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
+                foreground_mouse_read = current;
+                return;
+            }
+        }
+        std::unique_lock<std::mutex> source_lock(g_mouse_source_mutex, std::try_to_lock);
+        if (!source_lock.owns_lock()) return;
+        if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
+            foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+            return;
+        }
+        const LONG64 written = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+        if (written - foreground_mouse_read > static_cast<LONG64>(kForegroundMouseRingSize))
+            foreground_mouse_read = written - static_cast<LONG64>(kForegroundMouseRingSize);
+        int drained = 0;
+        while (foreground_mouse_read < written && drained < 128) {
+            const ForegroundMouseEvent e = sh.foreground_mouse.events[foreground_mouse_read % kForegroundMouseRingSize];
+            if (sh.overlay_open) {
+                if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
+                ++foreground_mouse_read;
+                ++drained;
+                continue;
+            }
+            if (g_bench_input_owned.load(std::memory_order_relaxed)) {
+                ++foreground_mouse_read;
+                ++drained;
+                continue;
+            }
+            if (!g_app.model.mouse.try_add(seconds(e.qpc), e.dx, e.dy, false)) break;
+            g_mouse_foreground_mode = true;
+            if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
+            if (!foreground_mouse_announced) {
+                logf("foreground raw mouse stream active; background input fallback bypassed");
+                foreground_mouse_announced = true;
+            }
+            ++foreground_mouse_read;
+            ++drained;
+        }
+    };
     while (g_app.running) {
         // (the swapchain frees a buffer only after a present: after a refresh with nothing new to show, none
         // to wait for - without pacing, a short sleep instead)
@@ -1459,6 +1505,7 @@ void render_thread() {
             sh.presenter.pid = static_cast<LONG>(GetCurrentProcessId());
         }
         Settings settings = sh.settings;
+        drain_foreground_mouse();
         // Apply the menu-controlled experiments live. Optional pipelines are prepared at renderer startup.
         static bool span_pyramid_active = false;
         if (settings.tether_span_pyramid != 0 && !tether_span_pyramid_available) {
@@ -3067,6 +3114,7 @@ void render_thread() {
                     if (late_slew_remaining <= 1e-6) ++stats.no_budget;
                     else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
                     else {
+                        drain_foreground_mouse();
                         Prediction late = g_app.model.predict(late_time);
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
@@ -3864,7 +3912,6 @@ void follow_game_window() {
 
 void take_mouse(std::int64_t q, long dx, long dy);
 void take_mouse_fallback(std::int64_t q, long dx, long dy);
-void take_mouse_foreground(std::int64_t q, long dx, long dy);
 // (TestBench: the test game's scripted mouse moves, from the bench header - see shared/test_bench.hpp; not from Windows)
 void bench_input_thread() {
     const std::wstring base = L"Local\\XPAR_Bench_" + std::to_wstring(g_app.pid);
@@ -3907,12 +3954,13 @@ void take_mouse(std::int64_t q, long dx, long dy) {
 void take_mouse_fallback(std::int64_t q, long dx, long dy) {
     std::lock_guard<std::mutex> lock(g_mouse_source_mutex);
     if (g_app.shared && InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
-        !g_bench_input_owned.load(std::memory_order_relaxed)) take_mouse(q, dx, dy);
-}
-void take_mouse_foreground(std::int64_t q, long dx, long dy) {
-    std::lock_guard<std::mutex> lock(g_mouse_source_mutex);
-    if (g_app.shared && InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) != 0 &&
-        !g_bench_input_owned.load(std::memory_order_relaxed)) take_mouse(q, dx, dy);
+        !g_bench_input_owned.load(std::memory_order_relaxed)) {
+        if (g_mouse_foreground_mode) {
+            g_app.model.mouse.set_spread(true);  // background listener batches again
+            g_mouse_foreground_mode = false;
+        }
+        take_mouse(q, dx, dy);
+    }
 }
 
 // (2.2 Phase 0, development: inside the game the raw mouse is read by a small process of its own -
@@ -3954,7 +4002,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_INPUT: {
             RAWINPUT raw{};
             UINT size = sizeof(raw);
-            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+            if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
+                GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
                 raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
                 (raw.data.mouse.lLastX || raw.data.mouse.lLastY))
                 take_mouse_fallback(qpc_now(), raw.data.mouse.lLastX, raw.data.mouse.lLastY);
@@ -3981,30 +4030,6 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // of its own (the render thread never waits for the mouse).
 // Drain the game's foreground Raw Input packets. The hook only copies into this ring; it never waits on
 // PoseModel or the render thread.
-std::thread start_foreground_mouse_reader() {
-    return std::thread([]() {
-        LONG64 read = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
-        const std::wstring name = foreground_mouse_event_name(g_app.pid);
-        HANDLE signal = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
-        bool announced = false;
-        while (g_app.running) {
-            if (signal) WaitForSingleObject(signal, 100);
-            else Sleep(100);
-            const LONG64 written = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
-            if (written - read > LONG64(kForegroundMouseRingSize)) read = written - kForegroundMouseRingSize;
-            for (; read < written; ++read) {
-                const ForegroundMouseEvent e = g_app.shared->foreground_mouse.events[read % kForegroundMouseRingSize];
-                if (!announced) {
-                    logf("foreground raw mouse stream active; background input fallback bypassed");
-                    announced = true;
-                }
-                take_mouse_foreground(e.qpc, e.dx, e.dy);
-            }
-        }
-        if (signal) CloseHandle(signal);
-    });
-}
-
 std::thread start_mouse_from_helper() {
     HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(MouseRing), mouse_ring_name(g_app.pid).c_str());
     auto* ring = map ? static_cast<MouseRing*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(MouseRing))) : nullptr;
@@ -4024,6 +4049,10 @@ std::thread start_mouse_from_helper() {
         while (g_app.running) {
             if (WaitForSingleObject(signal, 100) != WAIT_OBJECT_0) continue;
             const LONG64 written = InterlockedCompareExchange64(&ring->written, 0, 0);
+            if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) != 0) {
+                read = written;  // foreground packets are consumed by the render thread
+                continue;
+            }
             if (written - read > LONG64(MouseRing::kSize)) read = written - MouseRing::kSize;
             for (; read < written; ++read) {
                 const MouseRing::Event e = ring->events[read % MouseRing::kSize];
@@ -4186,16 +4215,11 @@ static int presenter_main(HINSTANCE instance, DWORD pid, const std::filesystem::
     // (not inside the game: raw input is one registration per process and usage - ours would take the game's mouse; there
     // a helper process reads it - see MouseRing)
     RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_INPUTSINK, g_app.overlay};  // generic desktop / mouse
-    std::thread foreground_mouse_reader;
-    if (!g_app.shadow && !g_app.game_intake) foreground_mouse_reader = start_foreground_mouse_reader();
     std::thread mouse_reader;
     if (g_app.shadow) logf("shadow intake (development): Show original's intake beside FrameWarpPresenter.exe - no window, no claims");
     else if (g_app.game_intake) logf("the intake in the game: frames taken in on the game's own queue, handed to FrameWarpPresenter.exe - no window");
-    else if (g_app.in_process) {
-        if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0)
-            mouse_reader = start_mouse_from_helper();
-    } else if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
-               !RegisterRawInputDevices(&rid, 1, sizeof(rid))) logf("raw input registration failed");
+    else if (g_app.in_process) mouse_reader = start_mouse_from_helper();
+    else if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) logf("raw input registration failed");
     SetTimer(g_app.overlay, 1, 100, nullptr);
     follow_game_window();
     std::thread bench_input;
@@ -4216,7 +4240,6 @@ static int presenter_main(HINSTANCE instance, DWORD pid, const std::filesystem::
     renderer.join();
     controller.join();
     if (mouse_reader.joinable()) mouse_reader.join();
-    if (foreground_mouse_reader.joinable()) foreground_mouse_reader.join();
     if (bench_input.joinable()) bench_input.join();
     if (g_app.shared) g_app.shared->presenter.pid = 0;
     logf("exit");

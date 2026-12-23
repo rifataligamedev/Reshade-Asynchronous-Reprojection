@@ -68,7 +68,6 @@ std::atomic<bool> g_foreground_mouse_exact_target{false};
 std::atomic<bool> g_foreground_mouse_hook_enabled{false};
 std::atomic<long> g_foreground_mouse_hook_inflight{0};
 DWORD g_foreground_mouse_failed_tid = 0;
-HANDLE g_foreground_mouse_event = nullptr;
 
 LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARAM lparam) {
     bool entered = false;
@@ -89,11 +88,10 @@ LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARA
                     (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
                     fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire);
                     if (shared && shared->magic == fw::kMagic) {
+                        // Switch sources first; the render thread polls the ring before prediction and before late latch.
+                        InterlockedExchange(&shared->foreground_mouse.observed, 1);
                         fw::push_foreground_mouse_event(shared->foreground_mouse, fw::qpc_now(),
                                                         raw.data.mouse.lLastX, raw.data.mouse.lLastY);
-                        // Switch sources before waking the consumer, so a delayed background batch is discarded.
-                        InterlockedExchange(&shared->foreground_mouse.observed, 1);
-                        if (g_foreground_mouse_event) SetEvent(g_foreground_mouse_event);
                     }
                 }
             }
@@ -160,11 +158,6 @@ void ensure_foreground_mouse_hook() {
     g_foreground_mouse_shared.store(shared, std::memory_order_release);
     g_foreground_mouse_target.store(target, std::memory_order_release);
     g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
-    if (!g_foreground_mouse_event) {
-        const std::wstring name = fw::foreground_mouse_event_name(GetCurrentProcessId());
-        g_foreground_mouse_event = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
-    }
-    if (!g_foreground_mouse_event) return;
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, foreground_mouse_getmessage_hook, nullptr, target_tid);
     if (!hook) {
         g_foreground_mouse_failed_tid = target_tid;
@@ -186,10 +179,6 @@ void ensure_foreground_mouse_hook() {
 void shutdown_foreground_mouse_hook() {
     std::lock_guard<std::mutex> lock(g_foreground_mouse_hook_mutex);
     remove_foreground_mouse_hook_locked();
-    if (g_foreground_mouse_event) {
-        CloseHandle(g_foreground_mouse_event);
-        g_foreground_mouse_event = nullptr;
-    }
     g_foreground_mouse_shared.store(nullptr, std::memory_order_release);
     g_foreground_mouse_failed_tid = 0;
 }

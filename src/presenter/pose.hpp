@@ -183,23 +183,19 @@ public:
     static constexpr double kMovingGap = 0.05, kCapFactor = 1.5;
     void add(double t, long dx, long dy) {
         std::lock_guard lock(mutex_);
-        double ts = t;
-        if (!samples_.empty() && t > samples_.back().t) {
-            const double gap = t - samples_.back().t;
-            if (gap < kMovingGap) {
-                gaps_[gap_n_ % kGaps] = gap;
-                ++gap_n_;
-            }
-            if (spread_ && gap_n_ >= kMinGaps) {
-                const int n = int(std::min<std::uint64_t>(gap_n_, kGaps));
-                double sorted[kGaps];
-                std::copy(gaps_, gaps_ + n, sorted);
-                std::nth_element(sorted, sorted + n / 2, sorted + n);
-                ts = t - std::min(gap, kCapFactor * sorted[n / 2]);
-            }
+        add_locked(t, dx, dy);
+    }
+    // The render thread drains foreground packets without ever waiting for the history lock.
+    // A source change resets the interval estimate so background batching gaps are not reused for raw packets.
+    bool try_add(double t, long dx, long dy, bool spread) {
+        std::unique_lock lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock()) return false;
+        if (spread_ != spread) {
+            spread_ = spread;
+            gap_n_ = 0;
         }
-        samples_.push_back({ts, t, dx, dy});
-        while (samples_.size() > 2 && samples_.front().t < t - 60.0) samples_.pop_front();
+        add_locked(t, dx, dy);
+        return true;
     }
     // The input over (t0, t1], each part weighted by 1 - exp(-(t_end - t)/tau) (tau <= 0: the plain sum).
     double filtered(int axis, double t0, double t1, double t_end, double tau) const {
@@ -221,7 +217,10 @@ public:
     }
     void reset() { std::lock_guard lock(mutex_); samples_.clear(); gap_n_ = 0; }
     // (development: false counts every event at its stamp, as before the spread - replay.exe FW_NO_SPREAD=1, the pose tests)
-    void set_spread(bool on) { std::lock_guard lock(mutex_); spread_ = on; }
+    void set_spread(bool on) {
+        std::lock_guard lock(mutex_);
+        if (spread_ != on) { spread_ = on; gap_n_ = 0; }
+    }
     // The events after `from`, for the fit (which works on its own copy, without the lock): each one's spread start ts and
     // its own time t.
     void copy_since(double from, std::vector<double>& ts, std::vector<double>& t, std::vector<double>& dx,
@@ -235,6 +234,25 @@ public:
     }
 
 private:
+    void add_locked(double t, long dx, long dy) {
+        double ts = t;
+        if (!samples_.empty() && t > samples_.back().t) {
+            const double gap = t - samples_.back().t;
+            if (gap < kMovingGap) {
+                gaps_[gap_n_ % kGaps] = gap;
+                ++gap_n_;
+            }
+            if (spread_ && gap_n_ >= kMinGaps) {
+                const int n = int(std::min<std::uint64_t>(gap_n_, kGaps));
+                double sorted[kGaps];
+                std::copy(gaps_, gaps_ + n, sorted);
+                std::nth_element(sorted, sorted + n / 2, sorted + n);
+                ts = t - std::min(gap, kCapFactor * sorted[n / 2]);
+            }
+        }
+        samples_.push_back({ts, t, dx, dy});
+        while (samples_.size() > 2 && samples_.front().t < t - 60.0) samples_.pop_front();
+    }
     struct Sample { double ts, t; long dx, dy; };
     mutable std::mutex mutex_;
     std::deque<Sample> samples_;
