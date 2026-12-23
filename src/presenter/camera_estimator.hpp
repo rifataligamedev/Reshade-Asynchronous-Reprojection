@@ -48,14 +48,28 @@ public:
         };
         omega = linear_rotation(s, w, h, f, fp);
         M3 R = rotation(omega);
-        double best = residual(R);
+        // The first Jacobian pass also measures the current residual. Reuse that
+        // work instead of scanning every sample once more before Gauss-Newton.
+        double best = max_iterations > 0 ? 1e30 : residual(R);
         // Analytic Gauss-Newton Jacobian for rotation only; no finite-difference projections.
         for (int it = 0; it < max_iterations; ++it) {
             double A[3][3] = {}, g[3] = {};
+            double current_sum = 0;
+            int current_n = 0;
             for (const auto& p : s) {
                 if (p.valid < 0.5f) continue;
                 const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f;
                 const V3 c = mul(R, V3{X, Y, 1.0});
+                if (it == 0) {
+                    if (c[2] <= 1e-6) current_sum += 1e6;
+                    else {
+                        const double px = w * 0.5 + fp * c[0] / c[2];
+                        const double py = h * 0.5 - fp * c[1] / c[2];
+                        const double ex = px - (p.x + p.mx), ey = py - (p.y + p.my);
+                        current_sum += ex * ex + ey * ey;
+                    }
+                    ++current_n;
+                }
                 const double z = std::max(c[2], 1e-6);
                 const double qx = c[0], qy = c[1];
                 const double px = w * 0.5 + fp * qx / z, py = h * 0.5 - fp * qy / z;
@@ -73,6 +87,7 @@ public:
                         for (int j = i; j < 3; ++j) A[i][j] += J[a][i] * J[a][j];
                     }
             }
+            if (it == 0) best = current_n ? current_sum / current_n : 1e30;
             for (int i = 0; i < 3; ++i) {
                 for (int j = 0; j < i; ++j) A[i][j] = A[j][i];
                 A[i][i] += 1e-9 + 1e-6 * A[i][i];
