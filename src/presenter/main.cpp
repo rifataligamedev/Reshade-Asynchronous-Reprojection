@@ -3612,6 +3612,14 @@ void render_thread() {
                          "character/weapon + stretch %.2f, mask %.2f, background memory %.2f", pt.frames, pt.ms[Renderer::kPassAnalyze] * k,
                          pt.ms[Renderer::kPassObjects] * k, pt.ms[Renderer::kPassHud] * k, pt.ms[Renderer::kPassCharacter] * k,
                          pt.ms[Renderer::kPassMask] * k, pt.ms[Renderer::kPassMemory] * k);
+                    logf("game frame GPU tails P95/P99 (ms): motion %.2f/%.2f (n=%u), objects %.2f/%.2f (n=%u), HUD %.2f/%.2f (n=%u), "
+                         "character %.2f/%.2f (n=%u), mask %.2f/%.2f (n=%u), memory %.2f/%.2f (n=%u)",
+                         pt.p95_ms[Renderer::kPassAnalyze], pt.p99_ms[Renderer::kPassAnalyze], pt.samples[Renderer::kPassAnalyze],
+                         pt.p95_ms[Renderer::kPassObjects], pt.p99_ms[Renderer::kPassObjects], pt.samples[Renderer::kPassObjects],
+                         pt.p95_ms[Renderer::kPassHud], pt.p99_ms[Renderer::kPassHud], pt.samples[Renderer::kPassHud],
+                         pt.p95_ms[Renderer::kPassCharacter], pt.p99_ms[Renderer::kPassCharacter], pt.samples[Renderer::kPassCharacter],
+                         pt.p95_ms[Renderer::kPassMask], pt.p99_ms[Renderer::kPassMask], pt.samples[Renderer::kPassMask],
+                         pt.p95_ms[Renderer::kPassMemory], pt.p99_ms[Renderer::kPassMemory], pt.samples[Renderer::kPassMemory]);
                 }
                 if (pt.warps) {
                     const double k = 1.0 / pt.warps;
