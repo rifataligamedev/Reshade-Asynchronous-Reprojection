@@ -60,20 +60,15 @@ public:
                 if (p.valid < 0.5f) continue;
                 const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f;
                 const V3 c = mul(R, V3{X, Y, 1.0});
-                if (it == 0) {
-                    if (c[2] <= 1e-6) current_sum += 1e6;
-                    else {
-                        const double px = w * 0.5 + fp * c[0] / c[2];
-                        const double py = h * 0.5 - fp * c[1] / c[2];
-                        const double ex = px - (p.x + p.mx), ey = py - (p.y + p.my);
-                        current_sum += ex * ex + ey * ey;
-                    }
-                    ++current_n;
-                }
                 const double z = std::max(c[2], 1e-6);
                 const double qx = c[0], qy = c[1];
                 const double px = w * 0.5 + fp * qx / z, py = h * 0.5 - fp * qy / z;
                 const double r[2] = {px - (p.x + p.mx), py - (p.y + p.my)};
+                if (it == 0) {
+                    // Match residual(R): points behind the camera receive a fixed penalty.
+                    current_sum += c[2] <= 1e-6 ? 1e6 : r[0] * r[0] + r[1] * r[1];
+                    ++current_n;
+                }
                 const double dq[2][3] = {{fp / z, 0, -fp * qx / (z * z)},
                                          {0, -fp / z, fp * qy / (z * z)}};
                 const double skew[3][3] = {{0, c[2], -c[1]}, {-c[2], 0, c[0]}, {c[1], -c[0], 0}};
