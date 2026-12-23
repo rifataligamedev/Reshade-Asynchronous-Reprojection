@@ -125,6 +125,23 @@ int main() {
         // Without a gap (near geometry at every depth up to the weapon's), nothing is left out.
         std::vector<MotionSample> all = make({0, 0.02, 0}, fov, 0.0, r);
         EXPECT(CameraEstimator::without_carried(all).size() == all.size(), "no samples left out without a depth gap");
+        auto no_gap_in_place = all;
+        std::vector<float> depth_scratch;
+        CameraEstimator::without_carried_in_place(no_gap_in_place, depth_scratch);
+        EXPECT(no_gap_in_place.size() == all.size(), "in-place carried filter preserves samples when there is no depth gap");
+
+        const auto weapon_samples = with_weapon({0, 0.02, 0}, {0, 0, 0});
+        const auto expected_filtered = CameraEstimator::without_carried(weapon_samples);
+        auto actual_filtered = weapon_samples;
+        CameraEstimator::without_carried_in_place(actual_filtered, depth_scratch);
+        bool same_filter = actual_filtered.size() == expected_filtered.size();
+        if (same_filter)
+            for (std::size_t i = 0; i < actual_filtered.size(); ++i)
+                same_filter = same_filter && actual_filtered[i].x == expected_filtered[i].x &&
+                              actual_filtered[i].y == expected_filtered[i].y && actual_filtered[i].mx == expected_filtered[i].mx &&
+                              actual_filtered[i].my == expected_filtered[i].my && actual_filtered[i].depth == expected_filtered[i].depth &&
+                              actual_filtered[i].valid == expected_filtered[i].valid;
+        EXPECT(same_filter, "in-place carried filter matches the existing filter when a depth gap is present");
     }
     // Full estimator: learns the field of view from turning frames with 10% outliers, then tracks.
     CameraEstimator est;
