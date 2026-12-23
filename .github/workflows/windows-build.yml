@@ -38,3 +38,7 @@ jobs:
       - name: Run camera estimator tests and benchmark
         run: |
           & .\build\Release\estimator_tests.exe
+
+      - name: Run camera prediction tests
+        run: |
+          & .\\build\\Release\\pose_tests.exe
