@@ -481,6 +481,7 @@ public:
     // Development A/B: replace the overlapping span scan with exact 2D maximum summaries.
     // Disabled until verified on a real D3D12 GPU.
     bool set_tether_span_pyramid(bool on);
+    void set_tether_fine_fast(bool on) { tether_fine_fast_ = on && cs_tether_fine_fast_.Get() != nullptr; }
     // (the learned HUD detection alone: where nothing is learned, one pixel of each 2x2 a frame, turning - see cs_hud_count; on by
     // default, FW_HUD_SPARSE_OFF in seq_replay)
     void set_hud_sparse(bool on) { hud_sparse_ = on; }
@@ -970,7 +971,7 @@ private:
     std::array<std::pair<PrivateId, bool>, 27> warp_srv_ = {};  // (the warp table's SRVs as last set - set_x_srv)
     float claims_matrix_[16] = {};
     bool orbit_centre_turn_ = false, orbit_kind_ = true, share_orbit_ = false, projection_changed_ = false, zoom_freeze_ = true, ui8_force_ = false, flow_stamps_ = false, share_stamps_ = false;
-    bool behind_own_share_ = false, tether_ = true, pass_limits_ = true, blend_near_movers_ = true, tether_span_pyramid_ = false;
+    bool behind_own_share_ = false, tether_ = true, pass_limits_ = true, blend_near_movers_ = true, tether_span_pyramid_ = false, tether_fine_fast_ = false;
     std::uint32_t hud_sparse_turn_ = 0;
     bool hud_marks_valid_ = false;  // (see cs_hud_count's flag 4096)
     int tether_iters_ = 1, tether_iters_fine_ = 4, tether_fine_ = 1, tether_block_ = 0, tether_first_ = 64, tether_adapt_ = false, tether_skip_ = true, hud_sparse_ = true, hud_full_left_ = 16, tether_by_speed_ = true, tether_sched_[7] = {-1, -1, 3, 2, 0, 0, 0};  // (8 x 2, 4 x 3 - see set_tether_schedule)
