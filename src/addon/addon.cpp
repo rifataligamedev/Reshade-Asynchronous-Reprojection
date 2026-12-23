@@ -356,6 +356,9 @@ constexpr Persisted kPersisted[] = {
     {"ObjectInterpolation", &fw::Settings::object_interp, nullptr},
     {"EvenPacing", &fw::Settings::even_pacing, nullptr},
     {"WholePixels", &fw::Settings::whole_pixels, nullptr},
+    {"ExperimentalAdaptivePresentLead", &fw::Settings::adaptive_present_lead, nullptr},
+    {"ExperimentalTetherSpanPyramid", &fw::Settings::tether_span_pyramid, nullptr},
+    {"ExperimentalTetherFineFast", &fw::Settings::tether_fine_fast, nullptr},
     {"EdgeLimit", nullptr, &fw::Settings::edge_limit_pct},
     {"EdgeUnlimited", &fw::Settings::edge_unlimited, nullptr},
     {"WarpEngine", &fw::Settings::warp_engine, nullptr},
@@ -1872,6 +1875,20 @@ void draw_overlay(effect_runtime*) {
             reshade::set_config_value(nullptr, "FrameWarp", "RecordDiagnostics", record ? "1" : "0");
         }
         hint("Frame-by-frame recordings in the FrameWarp\\logs folder; remembered for this game.");
+    }
+
+    // Experimental performance paths: switches are shared with the presenter and take effect without restarting the game.
+    if (ImGui::CollapsingHeader("Experimental Performance")) {
+        bool adaptive = s.adaptive_present_lead != 0;
+        if (ImGui::Checkbox("Faster adaptive present lead", &adaptive)) s.adaptive_present_lead = adaptive;
+        hint("Uses a shorter measurement window and responds more quickly to changing GPU deadlines. Experimental; the established controller remains the default.");
+        bool span = s.tether_span_pyramid != 0;
+        if (ImGui::Checkbox("Tether span pyramid", &span)) s.tether_span_pyramid = span;
+        hint("Tests an exact hierarchical search to reduce the continuous-warp span scan. The original search remains the fallback if the optional pipeline is unavailable.");
+        bool fast = s.tether_fine_fast != 0;
+        if (ImGui::Checkbox("Fast tether solver (3 passes)", &fast)) s.tether_fine_fast = fast;
+        hint("Uses three fine correction passes instead of five. May reduce GPU work, but can leave more motion error around difficult edges.");
+        ImGui::TextDisabled("Changes apply while the game is running. These choices are remembered per game; all are off by default.");
     }
 
     // Feature test (development, ShowAllSettings=1 only - Settings::dev_features_off): each category of work switched off by what
