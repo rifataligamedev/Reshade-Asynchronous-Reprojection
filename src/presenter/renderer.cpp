@@ -8265,8 +8265,8 @@ bool Renderer::set_tether_span_pyramid(bool on) {
 }
 
 void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, UINT groups_x, UINT groups_y) {
-    ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
-    list_->SetDescriptorHeaps(1, heaps);
+    // begin() binds the presenter's shader-visible heap once for this command list.
+    // Rebinding it for every dispatch is redundant and adds CPU command-recording overhead.
     list_->SetComputeRootSignature(root_w_.Get());
     list_->SetPipelineState(pso);
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
@@ -8280,8 +8280,6 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
 }
 
 void Renderer::w_dispatch_indirect(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, ID3D12Resource* args) {
-    ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
-    list_->SetDescriptorHeaps(1, heaps);
     list_->SetComputeRootSignature(root_w_.Get());
     list_->SetPipelineState(pso);
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
@@ -8337,8 +8335,6 @@ bool Renderer::ensure_warp_list(UINT ow, UINT oh) {
 
 void Renderer::x_dispatch(ID3D12PipelineState* pso, const void* constants, UINT srv_table, UINT uav_table, UINT groups_x, UINT groups_y,
                           ID3D12Resource* args, UINT64 args_offset) {
-    ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
-    list_->SetDescriptorHeaps(1, heaps);
     list_->SetComputeRootSignature(root_x_.Get());
     list_->SetPipelineState(pso);
     // (flags, the last constant, bit 32768: the game's picture is linear scRGB - see seen() in the shaders)
