@@ -12,7 +12,7 @@ It is based on `performance-investigation` and carries forward the optional teth
 - **Presentation diagnostics:** includes `tools/diagnose-presentation.ps1` and the instructions in `dev/docs/presentation-path-investigation.md`. This is diagnostic-only; it does not change the presentation backend.
 - **Split-queue investigation:** documentation only. The prototype runtime changes were withdrawn because of a motion-vector resource-lifetime hazard; no unsafe split-queue implementation is included.
 - **Reflex-inspired fast gather:** an opt-in compact shader for small, pure camera turns. It uses a CPU-inverted screen homography to replace iterative per-pixel search with one projective lookup, and is selected only when masks, UI layers, tethering, movers, frame generation, history fill, and soft-edge handling are unnecessary, and the existing dithered edge mode is active. All other scenes use the established warp.
-- **Reflex-style late camera sample:** an optional update to the current frame's mapped inverse-homography slot after command recording and before submission. It re-predicts from newer input in Auto prediction mode 5, caps the advance at 3 ms, and keeps the original matrix if the edge budget or small-turn checks fail. It requires the fast-gather option. See dev/docs/reflex2-technique-transfer.md.
+- **Reflex-style late camera sample:** an optional update to the current frame's mapped inverse-homography slot after command recording and before submission. It re-predicts from newer input in Auto prediction mode 5, caps the advance at 3 ms, and keeps the original matrix if the enabled edge budget or small-turn checks fail. It requires the fast-gather option. See dev/docs/reflex2-technique-transfer.md.
 
 ## Command-recording overhead optimization
 
