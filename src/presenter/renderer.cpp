@@ -10698,7 +10698,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
     // This opt-in analogue is narrower: pure turns with no mask/tether/mover/history work can invert
     // the camera homography exactly and avoid the six-step per-pixel search.
     if (reflex_fast_gather_ && no_depth && !mask && !remembered && !fill && !stretched && !own_motion && !gen &&
-        !layer && !soft_edge && !warp_paths_ && !in_paths_ && !(c.flags & 1u) &&
+        !layer && !soft_edge && edge_dither_ && !warp_paths_ && !in_paths_ && !(c.flags & 1u) &&
         !(static_cast<std::uint32_t>(c.threshold + 0.5f) & 8192u) &&
         tether_field == kPCount && input_to_target == nullptr) {
         const double h[9] = {double(m[0]), double(m[1]), double(m[3]),
