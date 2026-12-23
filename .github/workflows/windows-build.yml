@@ -116,7 +116,7 @@ jobs:
           if ($ccacheExe) { & $ccacheExe.FullName --show-stats }
 
       - name: Save MSVC compiler cache
-        if: always() && steps.ccache-cache.outputs.cache-hit != 'true'
+        if: ${{ always() && steps.ccache-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}\\ccache-data
