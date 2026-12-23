@@ -12,17 +12,15 @@ It is based on `performance-investigation` and carries forward the optional teth
 - **Presentation diagnostics:** includes `tools/diagnose-presentation.ps1` and the instructions in `dev/docs/presentation-path-investigation.md`. This is diagnostic-only; it does not change the presentation backend.
 - **Split-queue investigation:** documentation only. The prototype runtime changes were withdrawn because of a motion-vector resource-lifetime hazard; no unsafe split-queue implementation is included.
 
-## Optional experiment switches
+## Runtime controls in the XPAR menu
 
-Set these environment variables before starting the presenter:
+All three experiments are now controlled from the **Experimental Performance** section of the XPAR/ReShade menu. They can be switched while the game is running; no restart or environment-variable editing is needed. Each choice is saved per game in ReShade's configuration and is off by default.
 
-| Variable | Effect | Default |
-|---|---|---|
-| `FW_ADAPTIVE_PRESENT_LEAD=1` | Enables the faster present-lead controller (60-sample windows, P95, faster upward adjustment) | Established controller |
-| `FW_TETHER_SPAN_PYRAMID=1` | Enables the optional tether-span pyramid; `=0` or unset leaves it off | Off |
-| `FW_TETHER_FINE_PASSES=3` | Selects the optional three-pass fine tether solver, if its shader pipeline compiled successfully | Original five-pass solver |
+- **Faster adaptive present lead:** switches between the established controller (120 matched presents, P99, 0.03 ms maximum upward slew) and the faster experiment (60 matched presents, P95, 0.08 ms maximum upward slew). The downward slew remains unchanged.
+- **Tether span pyramid:** its optional pipelines are prepared when the presenter starts. If they cannot be created, the menu option is returned to off and the established span search remains active.
+- **Fast tether solver (3 passes):** selects the optional three-pass shader, which is compiled during renderer initialization. If its pipeline is unavailable, XPAR switches the option back off and uses the original five-pass solver.
 
-The faster adaptive present-lead experiment is included but now requires `FW_ADAPTIVE_PRESENT_LEAD=1`. Without it, XPAR retains the established controller (120 matched presents, P99, and the original upward slew limit). The manual present-lead setting remains available as before.
+All three options remain off by default. The former environment-variable switches are no longer needed for these three experiments.
 
 ## Suggested first test
 
