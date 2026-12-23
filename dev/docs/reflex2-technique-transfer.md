@@ -42,13 +42,14 @@ The new opt-in path:
 
 1. Is enabled only by **Experimental Performance → Reflex-style fast gather (small turns)**.
 2. Requires XPAR's existing depth-independent/pure-turn classification.
-3. Requires no mask, tether field, moving-object correction, frame-generation image, reticle layer, or history-dependent fill.
-4. Builds and inverts the 3x3 screen-space homography on the CPU.
-5. Checks that the matrix is finite/invertible and that the centre/edge samples remain within a conservative small-turn envelope.
-6. Passes the inverse homography through unused warp constants and performs one projective lookup per output pixel instead of iterative fixed-point search.
-7. Falls back automatically to the established path whenever any eligibility check fails.
+3. Requires no mask, UI layer, tether field, moving-object correction, frame-generation image, reticle layer, history-dependent fill, or soft-edge handling.
+4. Requires the existing dithered edge mode so off-screen fallback matches the established path exactly.
+5. Builds and inverts the 3x3 screen-space homography on the CPU.
+6. Checks that the matrix is finite/invertible and that the centre/edge samples remain within a conservative small-turn envelope.
+7. Passes the inverse homography through unused warp constants and dispatches a separate compact shader. That shader performs one projective lookup per output pixel, preserves the normal nearest/bilinear sampling choice and edge dithering, and avoids compiling the large general-purpose resolver into every thread.
+8. Falls back automatically to the established path whenever any eligibility check fails or the optional shader cannot be created.
 
-The experiment changes neither the existing depth-aware splat nor the quality-handling paths. It uses the existing cs_own_warp pipeline, so it does not add a shader PSO or NGX requirement. It is disabled by default and can be toggled at runtime.
+The experiment changes neither the existing depth-aware splat nor the quality-handling paths. It adds one optional shader pipeline, with non-fatal compilation failure and no NGX requirement. It is disabled by default and can be toggled at runtime.
 
 ## Not implemented in this patch
 
