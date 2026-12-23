@@ -7,7 +7,7 @@ It is based on `performance-investigation` and carries forward the optional teth
 ## Included changes
 
 - **Performance-investigation baseline:** retains the existing implementation and the optional tether-span pyramid experiment.
-- **Adaptive present lead:** the automatic controller now evaluates after 60 matched presents, uses P95 ready-time samples, and can increase the lead by up to 0.08 ms per refresh. The downward limit remains 0.01 ms per refresh. Existing pressure detection, late-present margin, work shedding, and manual lead behavior are retained.
+- **Adaptive present lead:** the optional faster controller evaluates after 60 matched presents, uses P95 ready-time samples, and can increase the lead by up to 0.08 ms per refresh. The established default remains 120 matched presents, P99, and 0.03 ms maximum upward slew. The downward limit remains 0.01 ms per refresh. Automatic GPU-deadline protection is a separate default-on behavior described below.
 - **Optional Pascal tether solver:** the original five-pass solver remains the default. The separate three-pass shader is selected only when explicitly requested and when its pipeline compiled successfully. Otherwise the original shader is used.
 - **Presentation diagnostics:** includes `tools/diagnose-presentation.ps1` and the instructions in `dev/docs/presentation-path-investigation.md`. This is diagnostic-only; it does not change the presentation backend.
 - **Split-queue investigation:** documentation only. The prototype runtime changes were withdrawn because of a motion-vector resource-lifetime hazard; no unsafe split-queue implementation is included.
@@ -16,7 +16,7 @@ It is based on `performance-investigation` and carries forward the optional teth
 
 ## Command-recording overhead optimization
 
-The presenter now binds its shader-visible descriptor heap once after each command-list reset instead of redundantly rebinding the same heap in every compute dispatch. Compute root-signature and pipeline-state binding are also cached per command list, including the texture-conversion path; both caches are invalidated after every command-list reset. The final presentation path still explicitly rebinds the presenter's heap after NGX, because NGX may have bound its own heap, and invalidates the cached compute PSO after switching to the presentation PSO.
+The presenter now binds its shader-visible descriptor heap once after each command-list reset instead of redundantly rebinding the same heap in every compute dispatch. Compute root-signature and pipeline-state binding are also cached per command list, including the texture-conversion path; both caches are invalidated after every command-list reset. NGX can replace the command list's descriptor heap, compute root signature, and PSO. XPAR now explicitly restores its own descriptor heap and invalidates both compute-state caches immediately after Latewarp evaluation, before any later XPAR dispatch (including the optional mask diagnostic). The final presentation path also rebinds the presenter's heap before its graphics pass.
 
 These changes do not alter shader code, dispatch dimensions, resource transitions, or rendered output. They target CPU/driver command-recording overhead only. The expected benefit is fewer redundant D3D12 state-setting calls in dispatch-heavy frames; the size of the improvement has not yet been measured on hardware, so this is a source-level optimization rather than a claimed FPS or GPU-time gain.
 
@@ -28,8 +28,15 @@ All five experiments are now controlled from the **Experimental Performance** se
 - **Tether span pyramid:** its optional pipelines are prepared when the presenter starts. If they cannot be created, the menu option is returned to off and the established span search remains active.
 - **Fast tether solver (3 passes):** selects the optional three-pass shader, which is compiled during renderer initialization. If its pipeline is unavailable, XPAR switches the option back off and uses the original five-pass solver.
 - **Reflex-style fast gather (small turns):** selects an exact inverse 2D homography for small, depth-independent turns. It automatically falls back unless the scene is a simple pure turn with no mask, UI layer, tether field, moving-object correction, history fill, or soft-edge mode; it also requires dithered edge handling.
+- **Reflex-style late camera sample:** requires fast gather and Auto prediction mode 5. It updates only the current frame's mapped homography before submission, and only if the newer prediction remains inside the existing lead-slew and edge limits.
 
 All five options remain off by default. The former environment-variable switches are no longer needed for these experiments.
+
+## Automatic GPU-deadline protection
+
+Separate from those five opt-in experiments, the presenter has an automatic deadline-protection path. When paced presentation is active, it compares the measured upper-tail GPU-ready time with the actual wake-up-to-composition budget. It requires two consecutive pressured measurement windows before temporarily reducing the number of refinements in XPAR's own motion estimator (from the normal 13 refinements to four). It restores the normal refinement schedule after four clear windows. It does not reduce the game's supplied motion vectors, and it clears its pressure state if pacing or present statistics become unavailable.
+
+The intake scheduler also uses rolling upper-tail GPU timings for each intake piece and the warp, with an EMA-based safety margin. Timing history is reset when queue mode or the intake queue changes. These are scheduling safeguards, not evidence of a GPU-time reduction; they can trade some estimated-motion accuracy for a better chance of meeting a refresh deadline.
 
 ## Suggested first test
 
@@ -39,11 +46,12 @@ For presentation-path diagnosis, follow `dev/docs/presentation-path-investigatio
 
 ## Validation status and limitations
 
-- The changes have been integrated into this branch and source files have been checked for the expected combined changes.
-- This integration has **not** been built with Windows/MSVC/FXC, run through D3D12, or tested on a Pascal GPU.
-- The three-pass solver and tether-span pyramid remain optional because their real GPU performance and image quality have not been validated.
-- The adaptive present-lead experiment also needs Windows capture and smoothness testing. Faster lead adaptation is a hypothesis, not a measured performance win. It is opt-in so the default behavior remains the established controller.
-- The Reflex-style gather path has only received source-level review and mathematical mapping checks; it has not been compiled with FXC/DXC, run through D3D12, or measured on a GPU. It remains off by default.
-- Do not interpret successful GitHub merges as proof that the combined branch compiles or behaves correctly.
+- The Windows CI workflow successfully configured and built the add-on, presenter, shader pack, and test executables on the earlier integrated revision. The build-time shader baker compiles the embedded shader entry points, including the optional gather and tether kernels.
+- The hardware-independent test run on that revision passed 11 of 12 tests. The camera-estimator correctness checks passed, but its CPU-cost check failed at 1.789 ms per game frame against the 1.5 ms target. This is a performance-test failure, not a shader or C++ build failure; it still needs investigation.
+- The tether-span CPU equivalence simulation passed its tested grids. This does not replace the D3D12 GPU pipeline comparison.
+- The latest NGX command-list restoration and typed-null gather-descriptor fixes are awaiting their own Windows CI result.
+- The D3D12 end-to-end pipeline test is excluded from CI because it requires suitable GPU hardware. No real D3D12 runtime, image-quality, refresh-pacing, or Pascal-GPU test has been completed.
+- The optional tether solver, span pyramid, compact gather, and late-camera path remain off by default because their real GPU performance and image quality have not been validated. The adaptive present-lead experiment also needs capture-based smoothness testing.
+- Do not interpret a successful C++/shader build or GitHub merge as proof of runtime correctness or a performance gain.
 
 The goal is one build for all testing. Keep this branch as the single integration target and add future experiments here after reviewing them for compatibility.
