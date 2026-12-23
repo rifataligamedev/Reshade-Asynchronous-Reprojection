@@ -6,7 +6,6 @@ on:
       - consolidated-testing
     paths-ignore:
       - '.github/workflows/verify-ngx-cache.yml'
-      - '.github/workflows/windows-build.yml'
   pull_request:
     branches:
       - consolidated-testing
@@ -23,6 +22,10 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2022
+    env:
+      CCACHE_DIR: ${{ runner.temp }}\\ccache-data
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
     steps:
       - name: Check out XPAR
         uses: actions/checkout@v4
@@ -60,8 +63,37 @@ jobs:
             third_party/DLSS/lib/Windows_x86_64/x64
           key: windows-2022-dlss-9981c6350dc58c0ce21f024fd65e31e851c31689
 
+      # ccache 4.11.3 supports MSVC. Copying it as cl.exe lets the Visual
+      # Studio generator use the compiler cache without switching generators.
+      - name: Restore MSVC compiler cache
+        id: ccache-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\\ccache-data
+          key: windows-2022-msvc-ccache-4.11.3-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            windows-2022-msvc-ccache-4.11.3-${{ github.ref_name }}-
+            windows-2022-msvc-ccache-4.11.3-
+
+      - name: Install ccache
+        shell: pwsh
+        run: |
+          $ccacheDir = Join-Path $env:RUNNER_TEMP "ccache-bin"
+          $archive = Join-Path $env:RUNNER_TEMP "ccache.zip"
+          New-Item -ItemType Directory -Force -Path $ccacheDir | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/ccache/ccache/releases/download/v4.11.3/ccache-4.11.3-windows-x86_64.zip" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $ccacheDir -Force
+          $ccacheExe = Get-ChildItem -Path $ccacheDir -Filter ccache.exe -Recurse | Select-Object -First 1
+          if (-not $ccacheExe) { throw "ccache.exe was not found in the release archive." }
+          Copy-Item -Path $ccacheExe.FullName -Destination (Join-Path $ccacheDir "cl.exe") -Force
+          & $ccacheExe.FullName --version
+
       - name: Configure
-        run: cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON
+        shell: pwsh
+        run: |
+          $ccacheDir = Join-Path $env:RUNNER_TEMP "ccache-bin"
+          $vsGlobals = "CLToolExe=cl.exe;CLToolPath=$ccacheDir;TrackFileAccess=false;UseMultiToolTask=true;DebugInformationFormat=OldStyle"
+          cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON "-DCMAKE_VS_GLOBALS=$vsGlobals"
 
       - name: Build add-on, presenter, shaders, and tests
         id: build
@@ -75,3 +107,17 @@ jobs:
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: |
           & .\\build\\Release\\pose_tests.exe
+
+      - name: Show compiler cache statistics
+        if: always()
+        shell: pwsh
+        run: |
+          $ccacheExe = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "ccache-bin") -Filter ccache.exe -Recurse | Select-Object -First 1
+          if ($ccacheExe) { & $ccacheExe.FullName --show-stats }
+
+      - name: Save MSVC compiler cache
+        if: always() && steps.ccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\\ccache-data
+          key: windows-2022-msvc-ccache-4.11.3-${{ github.ref_name }}-${{ github.sha }}
