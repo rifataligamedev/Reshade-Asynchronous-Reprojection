@@ -10882,6 +10882,28 @@ void Renderer::tint_mask() {
     x_dispatch(cs_tint_.Get(), &c, kXTintSrv, kXTintUav, (ow + 7) / 8, (oh + 7) / 8);
 }
 
+Renderer::PassTimes Renderer::take_pass_times() {
+    PassTimes result = pass_times_;
+    for (std::size_t id = 0; id < kPassKinds; ++id) {
+        const std::uint32_t count = pass_sample_count_[id];
+        result.samples[id] = count;
+        if (count) {
+            std::array<double, kPassSampleWindow> sorted{};
+            std::copy_n(pass_samples_[id], count, sorted.begin());
+            std::sort(sorted.begin(), sorted.begin() + count);
+            const auto rank = [count](std::size_t percentile) {
+                return std::min<std::size_t>(count - 1, (count * percentile + 99) / 100 - 1);
+            };
+            result.p95_ms[id] = sorted[rank(95)];
+            result.p99_ms[id] = sorted[rank(99)];
+        }
+        pass_sample_count_[id] = 0;
+        pass_sample_next_[id] = 0;
+    }
+    pass_times_ = {};
+    return result;
+}
+
 void Renderer::pass_stamp(IntakePass pass) {
     int& n = pass_count_[frame_index_];
     if (!log_stamps_ || !pass_stamps_ || !pass_readback_ || n >= kPassStamps) return;
@@ -12088,9 +12110,16 @@ ID3D12GraphicsCommandList* Renderer::begin(int context) {
             for (int k = 1; k < pass_count_[frame_index_]; ++k) ordered = ordered && s[k] >= s[k - 1];
             if (ordered) {
                 // (a warp's time counted only from its own start: kPassWarpStart's is the gap before it)
-                for (int k = 1; k < pass_count_[frame_index_]; ++k)
-                    if (pass_ids_[frame_index_][k] != kPassWarpStart && pass_ids_[frame_index_][k] != kPassPiece)
-                        pass_times_.ms[pass_ids_[frame_index_][k]] += double(s[k] - s[k - 1]) * 1000.0 / double(timestamp_frequency_);
+                for (int k = 1; k < pass_count_[frame_index_]; ++k) {
+                    const std::uint8_t id = pass_ids_[frame_index_][k];
+                    if (id == kPassWarpStart || id == kPassPiece || id >= kPassKinds) continue;
+                    const double ms = double(s[k] - s[k - 1]) * 1000.0 / double(timestamp_frequency_);
+                    pass_times_.ms[id] += ms;
+                    const std::uint32_t next = pass_sample_next_[id];
+                    pass_samples_[id][next] = ms;
+                    pass_sample_next_[id] = (next + 1) % kPassSampleWindow;
+                    pass_sample_count_[id] = std::min(kPassSampleWindow, pass_sample_count_[id] + 1);
+                }
                 for (int k = 0; k < pass_count_[frame_index_]; ++k) {
                     pass_times_.frames += pass_ids_[frame_index_][k] == kPassStart;
                     pass_times_.warps += pass_ids_[frame_index_][k] == kPassWarpStart;
