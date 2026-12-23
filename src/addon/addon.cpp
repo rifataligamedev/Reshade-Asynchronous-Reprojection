@@ -146,9 +146,11 @@ void ensure_foreground_mouse_hook() {
     if (!shared || !shared->game_hwnd) return;
     char takeover[8] = {};
     size_t takeover_size = sizeof(takeover);
-    const bool takeover_requested =
-        reshade::get_config_value(nullptr, "FrameWarp", "ForegroundMouseTakeover", takeover, &takeover_size) &&
-        takeover[0] == '1';
+    const bool takeover_configured =
+        reshade::get_config_value(nullptr, "FrameWarp", "ForegroundMouseTakeover", takeover, &takeover_size);
+    // Prefer the low-latency helper-thread capture by default. Keep an explicit INI opt-out
+    // for games whose Raw Input implementation is incompatible with registration redirection.
+    const bool takeover_requested = !takeover_configured || takeover[0] == '1';
     if (takeover_requested) {
         // Stop the message observer before enabling the helper producer. If the takeover is not
         // ready yet, the observer is installed again below and remains the safe fallback.
