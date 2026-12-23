@@ -325,8 +325,8 @@ int main() {
         // not the steady-state cost paid on every game frame.
         std::mt19937 bench_rng(0x584152);
         std::vector<std::vector<MotionSample>> frames;
-        frames.reserve(130);
-        for (int i = 0; i < 130; ++i)
+        frames.reserve(580);
+        for (int i = 0; i < 580; ++i)
             frames.push_back(make({turn(bench_rng) * 0.5, turn(bench_rng), 0}, fov, 0.10, bench_rng,
                                   {turn(bench_rng), 0, turn(bench_rng)}, 0, 80, 45));
         LARGE_INTEGER f0, a, b; QueryPerformanceFrequency(&f0);
@@ -346,12 +346,12 @@ int main() {
                 EXPECT(bench.fov_locked(), "benchmark warm-up completes FOV learning before timing");
             const double cpu_start = current_thread_cpu_ms();
             QueryPerformanceCounter(&a);
-            for (int i = 80; i < 130; ++i) bench.update(frames[i], kW, kH, game);
+            for (int i = 80; i < 580; ++i) bench.update(frames[i], kW, kH, game);
             QueryPerformanceCounter(&b);
             const double cpu_end = current_thread_cpu_ms();
-            batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 50.0);
+            batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 500.0);
             if (cpu_start >= 0 && cpu_end >= cpu_start)
-                cpu_batches.push_back((cpu_end - cpu_start) / 50.0);
+                cpu_batches.push_back((cpu_end - cpu_start) / 500.0);
         }
         std::sort(batches.begin(), batches.end());
         std::sort(cpu_batches.begin(), cpu_batches.end());
@@ -400,9 +400,9 @@ int main() {
         CameraEstimator profiled;
         for (int i = 0; i < 80; ++i) profiled.update(frames[i], kW, kH, game);
         CameraEstimator::UpdateTimings stage_times{};
-        for (int i = 80; i < 130; ++i)
+        for (int i = 80; i < 580; ++i)
             profiled.update(frames[i], kW, kH, game, false, false, &stage_times);
-        constexpr double kProfileFrames = 50.0;
+        constexpr double kProfileFrames = 500.0;
         std::printf("full update stages (diagnostic, ms/frame): prep %.3f; rotation+classification %.3f; translation %.3f; finalize %.3f; advance %.3f\n",
                     stage_times.sample_prep_ms / kProfileFrames,
                     stage_times.rotation_ms / kProfileFrames,
