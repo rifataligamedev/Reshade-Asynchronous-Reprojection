@@ -3121,6 +3121,19 @@ void render_thread() {
                                                      settings.background_memory != 0, generated,
                                                      settings.edge_fill == 1, input_part ? m_input.data() : nullptr);
                 const bool reflex_gather_recorded = !unmoved && warped && renderer.reflex_gather_recorded();
+                sh.presenter.reflex_fast_gather_active = reflex_gather_recorded ? 1u : 0u;
+                if (!settings.reflex_late_camera)
+                    sh.presenter.reflex_late_camera_status = kLateCameraOff;
+                else if (!settings.reflex_fast_gather)
+                    sh.presenter.reflex_late_camera_status = kLateCameraNeedsFastGather;
+                else if (settings.auto_prediction != 5)
+                    sh.presenter.reflex_late_camera_status = kLateCameraNeedsAuto5;
+                else if (!own_engine || settings.invert_warp)
+                    sh.presenter.reflex_late_camera_status = kLateCameraNeedsOwnWarp;
+                else if (!reflex_gather_recorded || !late_edge_ready)
+                    sh.presenter.reflex_late_camera_status = kLateCameraWaitingForSafeTurn;
+                else
+                    sh.presenter.reflex_late_camera_status = kLateCameraQueued;
                 late_gather_reservation_ready = reflex_gather_recorded && settings.reflex_late_camera &&
                                                 settings.reflex_fast_gather && settings.auto_prediction == 5 &&
                                                 own_engine && !settings.invert_warp && late_edge_ready;
@@ -3173,6 +3186,7 @@ void render_thread() {
                             Mat4 late_m = clip_source_to_target(projection, view_matrix(source_basis, origin, z_sign),
                                                                  view_matrix(late.camera, origin, z_sign));
                             if (renderer.update_reflex_gather_matrix(late_m.data())) {
+                                sh.presenter.reflex_late_camera_status = kLateCameraUpdated;
                                 ++stats.updated;
                                 stats.advanced_ms += (late_time - base_late_time) * 1000.0;
                                 m = late_m;
@@ -3180,8 +3194,14 @@ void render_thread() {
                                 applied = late;
                                 now_ahead = late_time - t_camera;
                                 g_app.model.set_display_ahead(now_ahead);
-                            } else ++stats.matrix_failed;
+                            } else {
+                                sh.presenter.reflex_late_camera_status = kLateCameraMatrixFailed;
+                                ++stats.matrix_failed;
+                            }
                         }
+                    } else {
+                        sh.presenter.reflex_late_camera_status = late_input_packets > 0 || late_time > base_late_time + 1e-6
+                            ? kLateCameraEdgeRejected : kLateCameraNoNewSample;
                     }
                     if (sample_wall - stats.since >= 5.0) {
                         logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, late input packets %llu on %llu frames, input component change %.3f mrad avg (%llu samples; fresh-input change %llu frames), edge rejected %llu, matrix update failed %llu",
