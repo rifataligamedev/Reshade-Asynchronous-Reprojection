@@ -1,15 +1,25 @@
+param(
+    [switch]$SkipBuild,
+    [switch]$SkipTests
+)
+
 # Builds the release package: dist\FrameWarp-<version>\ and dist\FrameWarp-<version>.zip.
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1
+# CI, after its build and focused tests: tools\package.ps1 -SkipBuild -SkipTests
 # nvngx_latewarp.dll (NVIDIA Reflex 2 Frame Warp) is not redistributable and is left out.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $version = [regex]::Match((Get-Content -Raw (Join-Path $root "CMakeLists.txt")), 'project\(FrameWarp VERSION ([0-9.]+)').Groups[1].Value
 if (-not $version) { throw "Version not found in CMakeLists.txt" }
 
-cmake --build (Join-Path $root "build") --config Release
-if ($LASTEXITCODE) { throw "Build failed" }
-ctest --test-dir (Join-Path $root "build") -C Release --output-on-failure
-if ($LASTEXITCODE) { throw "Tests failed" }
+if (-not $SkipBuild) {
+    cmake --build (Join-Path $root "build") --config Release
+    if ($LASTEXITCODE) { throw "Build failed" }
+}
+if (-not $SkipTests) {
+    ctest --test-dir (Join-Path $root "build") -C Release --output-on-failure
+    if ($LASTEXITCODE) { throw "Tests failed" }
+}
 
 $build = Join-Path $root "build\Release"
 $name = "FrameWarp-$version"
