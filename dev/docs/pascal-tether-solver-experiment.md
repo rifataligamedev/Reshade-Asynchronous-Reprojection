@@ -9,7 +9,7 @@ The normal fine solver performs five local refinement passes in one compute disp
 - one pass at step 2
 - four passes at step 1
 
-With `FW_TETHER_FINE_PASSES=3`, the experimental path performs three passes instead:
+When **Fast tether solver (3 passes)** is enabled in the XPAR menu, the experimental path performs three passes instead:
 
 - one pass at step 2
 - two passes at step 1
@@ -26,7 +26,7 @@ This does **not** mean the whole warp becomes 40% faster: the rest of the solver
 
 ## How to compare
 
-On the same scene and camera movement, compare the default path against `FW_TETHER_FINE_PASSES=3`:
+On the same scene and camera movement, compare the default path against the menu's **Fast tether solver (3 passes)** option:
 
 - GPU time for the continuous-warp field preparation and solver stages (the solver now has its own timestamp markers)
 - total warp GPU time and missed refresh deadlines
