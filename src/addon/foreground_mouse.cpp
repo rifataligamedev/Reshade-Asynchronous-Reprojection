@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include "shared/protocol.hpp"
 
 namespace fw {
@@ -24,6 +25,9 @@ std::atomic<HWND> g_mouse_target{nullptr};
 std::atomic<DWORD> g_game_pid{0};
 std::atomic<DWORD> g_mouse_flags{0};
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_registered{false};
+std::atomic<bool> g_capture_enabled{false};
+std::mutex g_start_mutex;
 std::atomic<std::uint64_t> g_packet_written{0};
 std::array<RAWINPUT, kPacketCount> g_packets{};
 HMODULE g_module = nullptr;
@@ -98,7 +102,8 @@ LRESULT CALLBACK mouse_window_proc(HWND window, UINT message, WPARAM wparam, LPA
             const LPARAM synthetic = static_cast<LPARAM>(kSyntheticTag | (sequence & ~kSyntheticMask));
             const WPARAM input_kind = foreground_game ? RIM_INPUT : RIM_INPUTSINK;
             if (PostMessageW(target, WM_INPUT, input_kind, synthetic)) {
-                if (!(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
+                if (g_capture_enabled.load(std::memory_order_acquire) &&
+                    !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
                     (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
                     if (Shared* shared = g_shared.load(std::memory_order_acquire)) {
                         if (shared->magic == kMagic) {
@@ -171,8 +176,13 @@ BOOL WINAPI hooked_register_raw_input_devices(PCRAWINPUTDEVICE devices, UINT cou
     if (result && mouse_registration) {
         g_mouse_target.store(target, std::memory_order_release);
         g_mouse_flags.store(original_flags, std::memory_order_release);
+        g_registered.store(true, std::memory_order_release);
+        // Capture is enabled only after the message observer has been removed.
+        g_capture_enabled.store(false, std::memory_order_release);
     } else if (result && remove_mouse) {
         g_mouse_target.store(nullptr, std::memory_order_release);
+        g_registered.store(false, std::memory_order_release);
+        g_capture_enabled.store(false, std::memory_order_release);
     }
     return result;
 }
@@ -205,9 +215,10 @@ UINT WINAPI hooked_get_raw_input_data(HRAWINPUT input, UINT command, LPVOID data
 
 bool start_foreground_mouse_takeover(Shared* shared, HMODULE module) {
     if (!shared || shared->magic != kMagic || !module) return false;
+    std::lock_guard<std::mutex> start_lock(g_start_mutex);
     if (g_active.load(std::memory_order_acquire)) {
         g_shared.store(shared, std::memory_order_release);
-        return true;
+        return g_registered.load(std::memory_order_acquire);
     }
     g_shared.store(shared, std::memory_order_release);
     g_module = module;
@@ -289,7 +300,19 @@ bool start_foreground_mouse_takeover(Shared* shared, HMODULE module) {
         }
     }
     g_active.store(true, std::memory_order_release);
-    log_line("XPAR: foreground Raw Input takeover active; per-event helper-thread capture enabled.\n");
-    return true;
+    if (g_registered.load(std::memory_order_acquire))
+        log_line("XPAR: foreground Raw Input takeover active; per-event helper-thread capture enabled.\n");
+    else
+        log_line("XPAR: Raw Input takeover hooks installed; waiting for the game to register its mouse. Observer fallback remains active.\n");
+    return g_registered.load(std::memory_order_acquire);
+}
+
+bool foreground_mouse_takeover_active() {
+    return g_active.load(std::memory_order_acquire);
+}
+
+void activate_foreground_mouse_takeover() {
+    if (g_active.load(std::memory_order_acquire) && g_registered.load(std::memory_order_acquire))
+        g_capture_enabled.store(true, std::memory_order_release);
 }
 } // namespace fw

@@ -139,15 +139,26 @@ void remove_foreground_mouse_hook_locked() {
     g_foreground_mouse_exact_target.store(false, std::memory_order_release);
 }
 
+void shutdown_foreground_mouse_hook();
+
 void ensure_foreground_mouse_hook() {
     fw::Shared* shared = g_producer ? g_producer->shared() : nullptr;
     if (!shared || !shared->game_hwnd) return;
     char takeover[8] = {};
     size_t takeover_size = sizeof(takeover);
-    if (reshade::get_config_value(nullptr, "FrameWarp", "ForegroundMouseTakeover", takeover, &takeover_size) &&
-        takeover[0] == '1' && fw::start_foreground_mouse_takeover(shared, g_module)) {
-        shutdown_foreground_mouse_hook();
-        return;
+    const bool takeover_requested =
+        reshade::get_config_value(nullptr, "FrameWarp", "ForegroundMouseTakeover", takeover, &takeover_size) &&
+        takeover[0] == '1';
+    if (takeover_requested) {
+        // Stop the message observer before enabling the helper producer. If the takeover is not
+        // ready yet, the observer is installed again below and remains the safe fallback.
+        if (!fw::foreground_mouse_takeover_active() && g_foreground_mouse_hook)
+            shutdown_foreground_mouse_hook();
+        if (fw::start_foreground_mouse_takeover(shared, g_module)) {
+            if (g_foreground_mouse_hook) shutdown_foreground_mouse_hook();
+            fw::activate_foreground_mouse_takeover();
+            return;
+        }
     }
 
     UINT count = 0;
