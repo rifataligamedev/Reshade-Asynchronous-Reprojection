@@ -11971,6 +11971,7 @@ void Renderer::convert(ID3D12Resource* source, DXGI_FORMAT source_format, int sl
     transition(p, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     list_->SetPipelineState(target == kPDepth ? cs_depth_.Get() : cs_color_.Get());
     list_->SetComputeRootSignature(root_.Get());
+    compute_root_bound_ = root_.Get();
     const bool resample = target != kPDepth && source_w && source_h && (source_w != w || source_h != h);
     const std::uint32_t constants[4] = {w, h, resample ? source_w : 0u, resample ? source_h : 0u};
     list_->SetComputeRoot32BitConstants(0, 4, constants, 0);
