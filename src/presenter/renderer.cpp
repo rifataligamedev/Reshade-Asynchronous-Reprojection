@@ -10322,12 +10322,10 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
         if (fused) {
             transition(private_[in_a ? kPTetherA : kPTetherB], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             transition(private_[in_a ? kPTetherB : kPTetherA], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            // Experimental Pascal path: three fine passes instead of the usual five.
-            // It is used only when requested and its optional pipeline compiled successfully.
-            static const bool tether_fine_requested = [] { const char* v = std::getenv("FW_TETHER_FINE_PASSES"); return v && v[0] == '3'; }();
-            const bool tether_fine_fast = tether_fine_requested && cs_tether_fine_fast_.Get() != nullptr;
+            // Experimental three-pass path is selected by the live XPAR menu; if its PSO is absent,
+            // set_tether_fine_fast keeps the established five-pass shader selected.
             tc.alpha = 2.0f + quiet;
-            w_dispatch(tether_fine_fast ? cs_tether_fine_fast_.Get() : cs_tether_fine_.Get(), &tc, wc,
+            w_dispatch(tether_fine_fast_ ? cs_tether_fine_fast_.Get() : cs_tether_fine_.Get(), &tc, wc,
                        in_a ? kWTetherAB : kWTetherBA, (hw + 15) / 16, (hh + 15) / 16);
             in_a = !in_a;
         } else if (passes_all == 0) {  // (development, FW_TETHER_IT with no passes at all: one at step 1, for the corrections the claims read)
