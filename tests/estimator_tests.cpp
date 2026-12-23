@@ -2,8 +2,10 @@
 // its synthesized clipToPrevClip maps each pixel to where its motion vector says it came from.
 #include "presenter/camera_estimator.hpp"
 #include <windows.h>
+#include <algorithm>
 #include <cstdio>
 #include <random>
+#include <vector>
 
 using namespace fw;
 static int failures = 0;
