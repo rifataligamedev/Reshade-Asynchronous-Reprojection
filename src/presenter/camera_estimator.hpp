@@ -38,7 +38,7 @@ public:
     };
     using V3 = std::array<double, 3>;
     using M3 = std::array<V3, 3>;  // rows
-    struct FitSample { double x, y, depth, target_x, target_y; };
+    struct FitSample { double x, y; const MotionSample* source; };
 
     // Rotation (current camera -> previous camera, camera coords x right, y up, z forward) that best
     // explains the samples' motion for focal lengths f (current) and fp (previous, 0: same). Returns
@@ -130,8 +130,7 @@ public:
         samples.reserve(s.size());
         for (const auto& p : s) {
             if (p.valid < 0.5f) continue;
-            samples.push_back({(p.x - w * 0.5) / f, -(p.y - h * 0.5) / f, p.depth,
-                               p.x + p.mx, p.y + p.my});
+            samples.push_back({(p.x - w * 0.5) / f, -(p.y - h * 0.5) / f, &p});
         }
         // Gauss-Newton with the exact Jacobian (one projection per sample and iteration). The rotation is
         // updated multiplicatively: R <- exp(delta) R, for which d(R c)/d(delta) = -[R c]x.
@@ -140,11 +139,12 @@ public:
         auto evaluate = [&](const M3& Rm, const V3& t, double A[6][6], double g[6]) {
             double sum = 0;
             for (const auto& p : samples) {
+                const MotionSample& source = *p.source;
                 const V3 c = mul(Rm, V3{p.x, p.y, 1.0});
-                const double qx = c[0] + t[0] * p.depth, qy = c[1] + t[1] * p.depth;
-                const double qz = std::max(c[2] + t[2] * p.depth, 1e-6);
+                const double qx = c[0] + t[0] * source.depth, qy = c[1] + t[1] * source.depth;
+                const double qz = std::max(c[2] + t[2] * source.depth, 1e-6);
                 const double px = w * 0.5 + fp * qx / qz, py = h * 0.5 - fp * qy / qz;
-                const double r[2] = {px - p.target_x, py - p.target_y};
+                const double r[2] = {px - (source.x + source.mx), py - (source.y + source.my)};
                 sum += r[0] * r[0] + r[1] * r[1];
                 if (!A) continue;
                 const double iz = 1.0 / qz;
@@ -153,7 +153,7 @@ public:
                 double J[2][6];
                 for (int a = 0; a < 2; ++a) {
                     for (int k = 0; k < 3; ++k) J[a][k] = dq[a][0] * sk[0][k] + dq[a][1] * sk[1][k] + dq[a][2] * sk[2][k];
-                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * p.depth;
+                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * source.depth;
                 }
                 for (int a = 0; a < 2; ++a)
                     for (int i = 0; i < 6; ++i) {
