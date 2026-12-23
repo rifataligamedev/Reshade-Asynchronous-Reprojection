@@ -277,7 +277,7 @@ public:
             inliers.clear();
             for (std::size_t i = 0; i < distant.size(); ++i) if (errs[i] <= limit) inliers.push_back(distant[i]);
             if (inliers.size() >= 16) e = fit_rotation(inliers, w, h, f, omega, fp, 3);
-            ok = std::isfinite(e) && std::sqrt(e) < acceptable(distant);
+            ok = std::isfinite(e) && std::sqrt(e) < acceptable(distant, sorted_error_scratch_);
             last_residual_ = std::sqrt(e);
             // Estimated motion vectors that the plain fit cannot explain (a storm, water): the turn most of
             // them agree with.
@@ -355,7 +355,7 @@ public:
             inliers.clear();
             for (std::size_t i = 0; i < valid.size(); ++i) if (errs[i] <= limit) inliers.push_back(valid[i]);
             if (inliers.size() >= 32) e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
-            if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
+            if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid, sorted_error_scratch_) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
                 omega = o; T = t; last_residual_ = std::sqrt(e);
             }
         }
@@ -499,11 +499,18 @@ public:
     // turns (motion vectors and the model both get less exact with speed; dropping the fit then would
     // show a still camera, or no translation, exactly when it matters most).
     static double acceptable(const std::vector<MotionSample>& s) {
-        std::vector<double> m;
-        for (const auto& p : s) if (p.valid > 0.5f) m.push_back(std::hypot(p.mx, p.my));
-        if (m.empty()) return 4.0;
-        std::nth_element(m.begin(), m.begin() + m.size() / 2, m.end());
-        return std::max(4.0, 0.06 * m[m.size() / 2]);
+        std::vector<double> scratch;
+        return acceptable(s, scratch);
+    }
+
+    // The update path supplies a retained buffer: the median-motion threshold is evaluated
+    // every frame, so allocating a fresh vector here would undo part of the scratch-buffer gain.
+    static double acceptable(const std::vector<MotionSample>& s, std::vector<double>& scratch) {
+        scratch.clear();
+        for (const auto& p : s) if (p.valid > 0.5f) scratch.push_back(std::hypot(p.mx, p.my));
+        if (scratch.empty()) return 4.0;
+        std::nth_element(scratch.begin(), scratch.begin() + scratch.size() / 2, scratch.end());
+        return std::max(4.0, 0.06 * scratch[scratch.size() / 2]);
     }
 
     double vertical_fov() const { return fov_; }
