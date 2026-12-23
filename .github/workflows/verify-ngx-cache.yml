@@ -1,0 +1,59 @@
+name: Verify NVIDIA NGX SDK cache
+
+on:
+  push:
+    branches:
+      - consolidated-testing
+    paths:
+      - '.github/workflows/verify-ngx-cache.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-ngx-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-cache:
+    runs-on: windows-2022
+    steps:
+      - name: Restore cached NVIDIA NGX SDK
+        id: dlss-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            third_party/DLSS/include
+            third_party/DLSS/lib/Windows_x86_64/x64
+          key: windows-2022-dlss-9981c6350dc58c0ce21f024fd65e31e851c31689
+
+      - name: Require a cache hit
+        if: steps.dlss-cache.outputs.cache-hit != 'true'
+        run: |
+          Write-Error "NGX SDK cache miss. Expected the pinned cache entry to restore."
+          exit 1
+        shell: pwsh
+
+      - name: Verify restored SDK files
+        shell: pwsh
+        run: |
+          $include = "third_party/DLSS/include"
+          $libraries = "third_party/DLSS/lib/Windows_x86_64/x64"
+
+          if (-not (Test-Path $include -PathType Container)) {
+            throw "Cached NGX include directory is missing."
+          }
+          if (-not (Test-Path $libraries -PathType Container)) {
+            throw "Cached NGX x64 library directory is missing."
+          }
+
+          $headerCount = @(Get-ChildItem $include -File -Recurse).Count
+          $libraryCount = @(Get-ChildItem $libraries -File -Recurse).Count
+          if ($headerCount -eq 0 -or $libraryCount -eq 0) {
+            throw "Cache restored, but expected SDK files are missing (headers=$headerCount, libraries=$libraryCount)."
+          }
+
+          Write-Host "NGX cache restore verified."
+          Write-Host "Headers: $headerCount files"
+          Write-Host "Libraries: $libraryCount files"

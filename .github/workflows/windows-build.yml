@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - consolidated-testing
+    paths-ignore:
+      - '.github/workflows/verify-ngx-cache.yml'
   pull_request:
     branches:
       - consolidated-testing
@@ -20,6 +22,9 @@ concurrency:
 
 jobs:
   build:
+    # The bootstrap commit adds the cache-only workflow and suppresses this
+    # one full build. Future cache-verifier changes are excluded by paths-ignore.
+    if: !contains(github.event.head_commit.message, 'ci: add lightweight NGX cache verification')
     runs-on: windows-2022
     steps:
       - name: Check out XPAR
