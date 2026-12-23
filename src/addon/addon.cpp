@@ -1645,6 +1645,29 @@ void draw_overlay(effect_runtime*) {
             hint("How much more of the screen's edge a fast turn may uncover than with Auto latency. 0: no more than Auto - "
                  "the camera as of now whenever that adds no edge, held back during fast turns.");
         }
+        if (ImGui::CollapsingHeader("Input responsiveness", ImGuiTreeNodeFlags_DefaultOpen)) {
+            bool fast_gather = s.reflex_fast_gather != 0;
+            if (ImGui::Checkbox("Faster camera warp for small turns", &fast_gather))
+                s.reflex_fast_gather = fast_gather;
+            hint("Uses a faster, exact camera-warp path for simple small turns. XPAR automatically uses its normal warp "
+                 "when a frame does not meet the safety checks. Experimental; off by default.");
+
+            bool late_camera = s.reflex_late_camera != 0;
+            if (ImGui::Checkbox("Late camera update (use the newest mouse input)", &late_camera))
+                s.reflex_late_camera = late_camera;
+            hint("Takes one more fresh input sample just before the GPU starts the warp. This can make camera response "
+                 "feel more immediate. It needs the faster camera warp above and Auto latency set to "
+                 "\"Newest camera input possible\". It only applies when the turn passes safety checks.");
+
+            if (!late_camera)
+                ImGui::TextDisabled("Late update is off.");
+            else if (!fast_gather)
+                ImGui::TextDisabled("Waiting: turn on Faster camera warp for small turns.");
+            else if (s.auto_prediction != 5)
+                ImGui::TextDisabled("Waiting: set Auto latency to \"Newest camera input possible\".");
+            else
+                ImGui::TextDisabled("Ready for eligible small turns; XPAR uses its normal path on other frames.");
+        }
         const bool auto_latency = s.auto_prediction != 0;
         if (auto_latency && shown_in_ui(kHiddenFromUi.auto_latency)) {
             ImGui::SameLine();
@@ -2084,12 +2107,6 @@ void draw_overlay(effect_runtime*) {
         bool fast = s.tether_fine_fast != 0;
         if (ImGui::Checkbox("Fast tether solver (3 passes)", &fast)) s.tether_fine_fast = fast;
         hint("Uses three fine correction passes instead of five. May reduce GPU work, but can leave more motion error around difficult edges.");
-        bool reflex_gather = s.reflex_fast_gather != 0;
-        if (ImGui::Checkbox("Reflex-style fast gather (small turns)", &reflex_gather)) s.reflex_fast_gather = reflex_gather;
-        hint("For small, pure camera turns, uses a compact exact inverse-projection shader instead of iterative pixel searching. It requires no mask/UI layer, no tether or history fill, and dithered edge handling; otherwise XPAR uses its normal warp. Experimental and off by default.");
-        bool reflex_late = s.reflex_late_camera != 0;
-        if (ImGui::Checkbox("Reflex-style late camera sample", &reflex_late)) s.reflex_late_camera = reflex_late;
-        hint("After recording a simple gather warp, re-predicts from newer input and updates its GPU-visible matrix before submission. Reserves 0.125 ms of Auto 5's existing 0.25 ms forward slew allowance for the late sample. Requires fast gather and Auto prediction mode 5; edge and small-turn checks can still reject it. Experimental and off by default.");
         ImGui::TextDisabled("Changes apply while the game is running. These choices are remembered per game; all are off by default.");
     }
 
