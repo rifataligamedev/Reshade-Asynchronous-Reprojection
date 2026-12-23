@@ -51,14 +51,26 @@ The new opt-in path:
 
 The experiment changes neither the existing depth-aware splat nor the quality-handling paths. It adds one optional shader pipeline, with non-fatal compilation failure and no NGX requirement. It is disabled by default and can be toggled at runtime.
 
-## Not implemented in this patch
+## Implemented experiment: late camera matrix update
 
-The GPU-late-latched matrix-buffer technique is promising, but it is not a safe drop-in change. XPAR currently calculates the target camera on the CPU and records its transform into the presenter's command constants. A true late latch needs a per-frame GPU-visible matrix buffer, a safe lifetime across in-flight command lists, a fresh camera update after command recording, and synchronization that does not stall the GPU or race a buffer the GPU is reading. That requires a separate design and measurement pass.
+The second transferable technique is now an opt-in experiment paired with the compact gather path.
+
+- Each in-flight renderer frame has a 256-byte slot in a persistently mapped D3D12 upload buffer. The shader reads the inverse homography from a structured-buffer SRV at t31.
+- The slot is selected from the renderer's existing frame/allocator ring. The renderer waits for that allocator's fence before reusing its slot, so the CPU does not overwrite a matrix still being read by the GPU.
+- XPAR records the compact gather dispatch using the current matrix first. Before the command list is submitted, the presenter can call the pose model again using a slightly later camera time, incorporating newer input history.
+- The update is capped to 3 ms, restricted to Auto prediction mode 5, and checked against the same configured edge budget. The matrix helper also rechecks depth independence and the small-turn envelope. If any check fails, the original matrix remains in the slot.
+- The GPU reads the latest matrix when the command list eventually executes. Because XPAR has not submitted that command list yet, it does not need NVIDIA's cross-queue fence wait or a queue split.
+
+This is not a full copy of Streamline's callback/fence protocol. It is the equivalent safe opportunity available in XPAR's own presenter: update a frame-owned upload slot after recording and before submission. The feature is off by default and only applies when the compact gather path was actually selected.
+
+## What remains engine-specific
+
+Reflex Low Latency's full just-in-time scheduling still cannot be reproduced by a ReShade add-on: the game engine owns simulation and render submission. XPAR already controls its own presenter timing, but it cannot move the game's simulation/input sampling point in the same way an engine-integrated SDK can.
 
 ## Validation status
 
-- Source-level eligibility and fallback paths reviewed.
-- Homography inversion and forward/inverse mapping checked independently with numerical test cases.
+- Source-level eligibility, matrix-slot lifetime, and fallback paths reviewed.
+- Homography inversion, buffer packing, and forward/inverse mapping checked independently with numerical test cases.
 - No Windows/MSVC build or FXC shader compilation was run.
 - No D3D12 runtime or Pascal GPU test was run.
-- No performance or image-quality gain is claimed until the option is measured against the default path in the same scene.
+- No latency, performance, or image-quality gain is claimed until the options are measured against the default path in the same scene.
