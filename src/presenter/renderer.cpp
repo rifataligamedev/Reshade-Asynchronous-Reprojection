@@ -7380,7 +7380,7 @@ enum FlowTable : UINT { kFlowLuma, kFlowFeat, kFlowSearch, kFlowMedianAB, kFlowM
 // Passes on the second root signature (the XPAR warp and the moving objects): 12 SRVs t0-t11 and 2 UAVs
 // per table.
 constexpr UINT kHudTileHalf = 81920;  // (the sparse HUD detection's tile marks, bytes a half - see cs_hud_count)
-constexpr UINT kWSrvCount = 27, kWTableSize = kWSrvCount + 2;  // (t24-26: the no-stretch test's steady fill and push-pull - see ow_steady)  // (t16-17: the memory's front layer - set_mem_two; t18 the weapon's motion; t19-20 the continuous warp's field - set_tether; t21-23 the frame before - ow_two_frames)
+constexpr UINT kWSrvCount = 32, kWTableSize = kWSrvCount + 2;  // t31: optional per-frame inverse homography for the compact gather shader  // (t24-26: the no-stretch test's steady fill and push-pull - see ow_steady)  // (t16-17: the memory's front layer - set_mem_two; t18 the weapon's motion; t19-20 the continuous warp's field - set_tether; t21-23 the frame before - ow_two_frames)
 // Combined HUD detection: the learned score kept alongside (cs_hud: u0 the score, u1 the counts) and its tiles (6 + 2).
 constexpr UINT kXLearnedUav = kXFlow + kFlowTables * 8, kXTilesSrv = kXLearnedUav + 2, kXTilesUav = kXTilesSrv + 6;
 // HUD learning (score_hud_probe): the probe into tiles, the sums cleared, the score (6 + 2 each).
@@ -7871,6 +7871,13 @@ bool Renderer::init(const LUID& adapter_luid, HWND window, std::uint32_t width, 
         b.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; b.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; b.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;  // (typed null view: read only once set - see own_warp)
         b.Buffer.NumElements = 5;
         for (UINT tb = 0; tb < kWTables; ++tb) device_->CreateShaderResourceView(nullptr, &b, cpu(note_desc(kWSrv(tb) + 25, nullptr)));
+        D3D12_SHADER_RESOURCE_VIEW_DESC gather_null{};
+        gather_null.Format = DXGI_FORMAT_UNKNOWN; gather_null.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        gather_null.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        gather_null.Buffer.NumElements = 1; gather_null.Buffer.StructureByteStride = 16;
+        for (UINT tb = 0; tb < kWTables; ++tb)
+            for (UINT slot = 27; slot < kWSrvCount; ++slot)
+                device_->CreateShaderResourceView(nullptr, &gather_null, cpu(note_desc(kWSrv(tb) + slot, nullptr)));
     }
     swap_format_ = swapchain_format(game_format);
     if (!create_pipelines(error)) return false;
@@ -8149,12 +8156,6 @@ bool Renderer::create_pipelines(std::string& error) {
                                                        nullptr, IID_PPV_ARGS(&reflex_gather_buf_)))) {
             D3D12_RANGE no_read{0, 0};
             if (SUCCEEDED(reflex_gather_buf_->Map(0, &no_read, reinterpret_cast<void**>(&reflex_gather_ptr_)))) {
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.Buffer.FirstElement = 0; sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
-                device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
-                                                   cpu(note_desc(kWSrv(kWWarp) + 31, reflex_gather_buf_.Get())));
             }
         }
     }
@@ -8335,6 +8336,16 @@ void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const
     }
     list_->SetComputeRoot32BitConstants(0, 32, constants, 0);
     list_->SetComputeRoot32BitConstants(1, kWConstants, w, 0);
+    // t31 is a structured-buffer SRV, not one of the warp's ordinary texture inputs. Bind it
+    // into this command-list bank immediately before copying the table for the gather dispatch.
+    if (pso == cs_own_warp_gather_.Get() && table == kWWarp && reflex_gather_buf_) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format = DXGI_FORMAT_UNKNOWN; sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sd.Buffer.FirstElement = 0; sd.Buffer.NumElements = kRing * 16; sd.Buffer.StructureByteStride = 16;
+        device_->CreateShaderResourceView(reflex_gather_buf_.Get(), &sd,
+                                           cpu(note_desc(kWSrv(table) + 31, reflex_gather_buf_.Get())));
+    }
     list_->SetComputeRootDescriptorTable(2, this->table(kWSrv(table), kWSrvCount));
     list_->SetComputeRootDescriptorTable(3, this->table(kWUav(table), 2));
     if (g_profile.skips(pso)) return;  // (development, FW_SKIP)
