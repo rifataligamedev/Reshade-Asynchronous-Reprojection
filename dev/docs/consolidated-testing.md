@@ -39,6 +39,10 @@ Separate from those five opt-in experiments, the presenter has an automatic dead
 
 The intake scheduler also uses rolling upper-tail GPU timings for each intake piece and the warp, with an EMA-based safety margin. Timing history is reset when queue mode or the intake queue changes. These are scheduling safeguards, not evidence of a GPU-time reduction; they can trade some estimated-motion accuracy for a better chance of meeting a refresh deadline.
 
+## Smoothness bottleneck investigation
+
+The source, historical GPU measurements, existing timing instrumentation, and corrected Windows CI benchmark have been reviewed and ranked. See `dev/docs/smoothness-bottleneck-investigation.md` for the evidence, confidence levels, and next engineering priorities. The current trained camera-estimator benchmark is 1.775 ms/frame against the unchanged 1.5 ms target; the GPU tether-solve figures are historical and must be rechecked against a current runtime capture before changing defaults.
+
 ## Suggested first test
 
 Build and run this branch as one package. Start with all five switches unset so the established controller and original tether solver remain in use. Then enable one experiment at a time, without changing builds, to compare its effect. Keep the same game scene, display mode, resolution, refresh rate, and GPU clock behavior for each comparison.
