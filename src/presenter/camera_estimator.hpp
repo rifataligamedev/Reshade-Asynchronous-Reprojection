@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <functional>
 #include <vector>
 
@@ -24,6 +25,13 @@ struct MotionSample {
 
 class CameraEstimator {
 public:
+    struct UpdateTimings {
+        double sample_prep_ms = 0;
+        double rotation_ms = 0;
+        double translation_ms = 0;
+        double finalize_ms = 0;
+        double advance_ms = 0;
+    };
     using V3 = std::array<double, 3>;
     using M3 = std::array<V3, 3>;  // rows
 
@@ -242,7 +250,17 @@ public:
     // motion search. No error limit for those: a camera that orbits the character (Enshrouded) always moves as it turns, the
     // rotation alone never passes, and the move, kept only on the frames under the limit, came and went from frame to frame:
     // the picture shook. A model is kept when it explains the frame better than the one before it, whatever its error.
-    Camera update(const std::vector<MotionSample>& all, double w, double h, const Camera& game, bool noisy = false, bool found = false) {
+    Camera update(const std::vector<MotionSample>& all, double w, double h, const Camera& game, bool noisy = false, bool found = false,
+                  UpdateTimings* timings = nullptr) {
+        using Clock = std::chrono::steady_clock;
+        auto stage_start = timings ? Clock::now() : Clock::time_point{};
+        auto finish_stage = [&](double& total) {
+            if (timings) {
+                const auto now = Clock::now();
+                total += std::chrono::duration<double, std::milli>(now - stage_start).count();
+                stage_start = now;
+            }
+        };
         // The game may tell the field of view (FSR asks for the vertical one). It is checked against the one
         // learned from the motion: some games hand over the horizontal one, and some values are simply off.
         // (only plausible values: some games hand FSR nonsense while loading)
@@ -266,6 +284,7 @@ public:
             const float median = depths[depths.size() / 2];
             for (const auto& p : all) if (p.valid > 0.5f && p.depth <= median) distant.push_back(p);
         }
+        if (timings) finish_stage(timings->sample_prep_ms);
         V3 omega{};
         bool ok = false, consensus = false;
         // The previous frame's focal length (differs only while the game zooms and tells us its field of view).
@@ -297,6 +316,7 @@ public:
                 ok = consensus = consensus_rotation(distant, w, h, f, fp, omega, share);
             }
         }
+        if (timings) finish_stage(timings->rotation_ms);
         // Rotation and translation from all samples (near ones carry the translation), starting from the
         // distant-sample rotation; samples the motion does not explain (moving objects) are dropped.
         // Estimated motion vectors (noisy): where most of the picture lies at a similar distance (a corridor),
@@ -369,6 +389,7 @@ public:
                 omega = o; T = t; last_residual_ = std::sqrt(e);
             }
         }
+        if (timings) finish_stage(timings->translation_ms);
         // A field of view learned and then locked has to keep explaining the frames: when it fails a third of 300,
         // it is learned again (estimated vectors and the upscaler's alike).
         if (learned_locked_) {
@@ -401,7 +422,10 @@ public:
         last_omega_ = omega;
         last_translation_ = T;
         prev_move_ = T; have_prev_move_ = ok && !game.reset;
-        return advance(omega, T, game, w, h, noisy, follow_zoom);
+        if (timings) finish_stage(timings->finalize_ms);
+        Camera result = advance(omega, T, game, w, h, noisy, follow_zoom);
+        if (timings) finish_stage(timings->advance_ms);
+        return result;
     }
 
     // One game frame whose camera was found in the game's constants (camera_search.hpp): its turn and move from the frame before are known, nothing is fitted
