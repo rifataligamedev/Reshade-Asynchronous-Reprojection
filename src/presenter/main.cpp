@@ -2397,6 +2397,14 @@ void render_thread() {
                              "character/weapon + stretch %.2f, mask %.2f, background memory %.2f", pt.frames, pt.ms[Renderer::kPassAnalyze] * k,
                              pt.ms[Renderer::kPassObjects] * k, pt.ms[Renderer::kPassHud] * k, pt.ms[Renderer::kPassCharacter] * k,
                              pt.ms[Renderer::kPassMask] * k, pt.ms[Renderer::kPassMemory] * k);
+                        logf("game frame GPU tails P95/P99 (ms): motion %.2f/%.2f (n=%u), objects %.2f/%.2f (n=%u), HUD %.2f/%.2f (n=%u), "
+                             "character %.2f/%.2f (n=%u), mask %.2f/%.2f (n=%u), memory %.2f/%.2f (n=%u)",
+                             pt.p95_ms[Renderer::kPassAnalyze], pt.p99_ms[Renderer::kPassAnalyze], pt.samples[Renderer::kPassAnalyze],
+                             pt.p95_ms[Renderer::kPassObjects], pt.p99_ms[Renderer::kPassObjects], pt.samples[Renderer::kPassObjects],
+                             pt.p95_ms[Renderer::kPassHud], pt.p99_ms[Renderer::kPassHud], pt.samples[Renderer::kPassHud],
+                             pt.p95_ms[Renderer::kPassCharacter], pt.p99_ms[Renderer::kPassCharacter], pt.samples[Renderer::kPassCharacter],
+                             pt.p95_ms[Renderer::kPassMask], pt.p99_ms[Renderer::kPassMask], pt.samples[Renderer::kPassMask],
+                             pt.p95_ms[Renderer::kPassMemory], pt.p99_ms[Renderer::kPassMemory], pt.samples[Renderer::kPassMemory]);
                     }
                     const auto kept = renderer.take_deferred_stats();
                     if (renderer.intake_at_present())
@@ -3606,6 +3614,13 @@ void render_thread() {
                     logf("refresh warp GPU by pass (ms, %u refreshes): claims %.2f, field analysis %.2f, tether solve %.2f, plain pixels (2x2) %.2f, the rest / full warp %.2f",
                          pt.warps, pt.ms[Renderer::kPassWarpClaim] * k, pt.ms[Renderer::kPassWarpFieldEnd] * field_k,
                          pt.ms[Renderer::kPassWarpSolveEnd] * field_k, pt.ms[Renderer::kPassWarpLean] * k, pt.ms[Renderer::kPassWarpRest] * k);
+                    logf("refresh warp GPU tails P95/P99 (ms): claims %.2f/%.2f (n=%u), field %.2f/%.2f (n=%u), tether %.2f/%.2f (n=%u), "
+                         "plain %.2f/%.2f (n=%u), rest %.2f/%.2f (n=%u)",
+                         pt.p95_ms[Renderer::kPassWarpClaim], pt.p99_ms[Renderer::kPassWarpClaim], pt.samples[Renderer::kPassWarpClaim],
+                         pt.p95_ms[Renderer::kPassWarpFieldEnd], pt.p99_ms[Renderer::kPassWarpFieldEnd], pt.samples[Renderer::kPassWarpFieldEnd],
+                         pt.p95_ms[Renderer::kPassWarpSolveEnd], pt.p99_ms[Renderer::kPassWarpSolveEnd], pt.samples[Renderer::kPassWarpSolveEnd],
+                         pt.p95_ms[Renderer::kPassWarpLean], pt.p99_ms[Renderer::kPassWarpLean], pt.samples[Renderer::kPassWarpLean],
+                         pt.p95_ms[Renderer::kPassWarpRest], pt.p99_ms[Renderer::kPassWarpRest], pt.samples[Renderer::kPassWarpRest]);
                 }
                 const auto subs = renderer.take_submissions();
                 const std::uint32_t quiet = renderer.take_quiet_skips();
