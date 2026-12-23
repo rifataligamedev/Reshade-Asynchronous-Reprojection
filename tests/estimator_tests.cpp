@@ -374,6 +374,11 @@ int main() {
                     stage_times.translation_ms / kProfileFrames,
                     stage_times.finalize_ms / kProfileFrames,
                     stage_times.advance_ms / kProfileFrames);
+        std::printf("translation breakdown (diagnostic, ms/frame): initial fit %.3f; classification %.3f; inlier refit %.3f; consensus %.3f\n",
+                    stage_times.translation_initial_fit_ms / kProfileFrames,
+                    stage_times.translation_classification_ms / kProfileFrames,
+                    stage_times.translation_refit_ms / kProfileFrames,
+                    stage_times.translation_consensus_ms / kProfileFrames);
         EXPECT(ms < 1.5, "estimator is cheap enough per game frame (median %.3f ms)", ms);
     }
     // Estimated motion vectors: a frame nothing explains (all its vectors wrong) in the middle of a steady turn
