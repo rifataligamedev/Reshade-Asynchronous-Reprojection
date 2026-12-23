@@ -56,6 +56,138 @@ std::atomic<bool> g_presenter_launched{false};
 HANDLE g_presenter_process = nullptr;
 std::wstring g_presenter_path;
 
+ // Observe the game's own foreground Raw Input queue without changing its registration or window procedure.
+ // WH_GETMESSAGE is thread-local here: the target window belongs to this process, so the callback stays in this
+ // add-on and SetWindowsHookEx receives a null module handle. The add-on is pinned for the process lifetime.
+std::mutex g_foreground_mouse_hook_mutex;
+HHOOK g_foreground_mouse_hook = nullptr;
+DWORD g_foreground_mouse_hook_tid = 0;
+std::atomic<fw::Shared*> g_foreground_mouse_shared{nullptr};
+std::atomic<HWND> g_foreground_mouse_target{nullptr};
+std::atomic<bool> g_foreground_mouse_exact_target{false};
+std::atomic<bool> g_foreground_mouse_hook_enabled{false};
+std::atomic<long> g_foreground_mouse_hook_inflight{0};
+HANDLE g_foreground_mouse_event = nullptr;
+
+LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARAM lparam) {
+    bool entered = false;
+    if (code >= 0 && wparam == PM_REMOVE && g_foreground_mouse_hook_enabled.load(std::memory_order_acquire)) {
+        g_foreground_mouse_hook_inflight.fetch_add(1, std::memory_order_acq_rel);
+        entered = true;
+        if (g_foreground_mouse_hook_enabled.load(std::memory_order_acquire)) {
+            const MSG* message = reinterpret_cast<const MSG*>(lparam);
+            const HWND expected = g_foreground_mouse_target.load(std::memory_order_acquire);
+            const bool exact_target = g_foreground_mouse_exact_target.load(std::memory_order_acquire);
+            if (message && message->message == WM_INPUT && (!exact_target || message->hwnd == expected)) {
+                RAWINPUT raw{};
+                UINT size = sizeof(raw);
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message->lParam), RID_INPUT, &raw, &size,
+                                    sizeof(RAWINPUTHEADER)) != UINT(-1) && raw.header.dwType == RIM_TYPEMOUSE) {
+                    fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire);
+                    if (shared && shared->magic == fw::kMagic) {
+                        if (!(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
+                            (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
+                            fw::push_foreground_mouse_event(shared->foreground_mouse, fw::qpc_now(),
+                                                            raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+                            if (g_foreground_mouse_event) SetEvent(g_foreground_mouse_event);
+                        }
+                        // Even a button-only mouse packet proves this is the game's standard message-based path.
+                        InterlockedExchange(&shared->foreground_mouse.observed, 1);
+                    }
+                }
+            }
+        }
+    }
+    const LRESULT result = CallNextHookEx(nullptr, code, wparam, lparam);
+    if (entered) g_foreground_mouse_hook_inflight.fetch_sub(1, std::memory_order_acq_rel);
+    return result;
+}
+
+void remove_foreground_mouse_hook_locked() {
+    g_foreground_mouse_hook_enabled.store(false, std::memory_order_release);
+    if (g_foreground_mouse_hook) {
+        UnhookWindowsHookEx(g_foreground_mouse_hook);
+        g_foreground_mouse_hook = nullptr;
+    }
+    while (g_foreground_mouse_hook_inflight.load(std::memory_order_acquire) != 0) SwitchToThread();
+    if (fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire))
+        InterlockedExchange(&shared->foreground_mouse.observed, 0);
+    g_foreground_mouse_hook_tid = 0;
+    g_foreground_mouse_target.store(nullptr, std::memory_order_release);
+    g_foreground_mouse_exact_target.store(false, std::memory_order_release);
+}
+
+void ensure_foreground_mouse_hook() {
+    fw::Shared* shared = g_producer ? g_producer->shared() : nullptr;
+    if (!shared || !shared->game_hwnd) return;
+
+    UINT count = 0;
+    if (GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return;
+    const HWND game = reinterpret_cast<HWND>(shared->game_hwnd);
+    HWND target = nullptr;
+    bool exact_target = false;
+    if (count != 0 && count <= 128) {
+        std::vector<RAWINPUTDEVICE> registrations(count);
+        UINT actual = count;
+        if (GetRegisteredRawInputDevices(registrations.data(), &actual, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return;
+        for (UINT i = 0; i < actual; ++i) {
+            if (registrations[i].usUsagePage == 0x01 && registrations[i].usUsage == 0x02) {
+                target = registrations[i].hwndTarget ? registrations[i].hwndTarget : game;
+                exact_target = registrations[i].hwndTarget != nullptr;
+                break;
+            }
+        }
+    }
+    // Avoid mistaking a separate ReShade/helper window's Raw Input registration for the game's camera input.
+    if (target && target != game && !IsChild(game, target) && GetAncestor(target, GA_ROOTOWNER) != game) target = nullptr;
+    DWORD target_pid = 0;
+    const DWORD target_tid = target && IsWindow(target) ? GetWindowThreadProcessId(target, &target_pid) : 0;
+    std::lock_guard<std::mutex> lock(g_foreground_mouse_hook_mutex);
+    if (!target_tid || target_pid != GetCurrentProcessId()) {
+        remove_foreground_mouse_hook_locked();
+        return;  // no in-process raw-mouse target: keep the existing background listener
+    }
+    if (g_foreground_mouse_hook && g_foreground_mouse_hook_tid == target_tid) {
+        g_foreground_mouse_target.store(target, std::memory_order_release);
+        g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
+        return;
+    }
+
+    remove_foreground_mouse_hook_locked();
+    g_foreground_mouse_shared.store(shared, std::memory_order_release);
+    g_foreground_mouse_target.store(target, std::memory_order_release);
+    g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
+    if (!g_foreground_mouse_event) {
+        const std::wstring name = fw::foreground_mouse_event_name(GetCurrentProcessId());
+        g_foreground_mouse_event = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+    }
+    if (!g_foreground_mouse_event) return;
+    HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, foreground_mouse_getmessage_hook, nullptr, target_tid);
+    if (!hook) {
+        char message[160];
+        std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input hook unavailable on thread %lu (error %lu); using background input",
+                      target_tid, GetLastError());
+        fw::diag_log(reshade::log::level::info, message);
+        return;
+    }
+    g_foreground_mouse_hook = hook;
+    g_foreground_mouse_hook_tid = target_tid;
+    g_foreground_mouse_hook_enabled.store(true, std::memory_order_release);
+    char message[128];
+    std::snprintf(message, sizeof(message), "XPAR: observing foreground Raw Input on game thread %lu", target_tid);
+    fw::diag_log(reshade::log::level::info, message);
+}
+
+void shutdown_foreground_mouse_hook() {
+    std::lock_guard<std::mutex> lock(g_foreground_mouse_hook_mutex);
+    remove_foreground_mouse_hook_locked();
+    if (g_foreground_mouse_event) {
+        CloseHandle(g_foreground_mouse_event);
+        g_foreground_mouse_event = nullptr;
+    }
+    g_foreground_mouse_shared.store(nullptr, std::memory_order_release);
+}
+
 std::uint32_t to_dxgi_color_space(color_space cs) {
     switch (cs) {
         case color_space::scrgb: return 1;       // DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
@@ -625,6 +757,7 @@ void attach_swapchain(swapchain* sc) {
     const auto desc = dev->get_resource_desc(sc->get_current_back_buffer());
     g_producer->set_swapchain(static_cast<HWND>(sc->get_hwnd()), desc.texture.width, desc.texture.height,
                               static_cast<DXGI_FORMAT>(desc.texture.format), to_dxgi_color_space(sc->get_color_space()));
+    ensure_foreground_mouse_hook();
     fw::install_ngx_hooks(g_producer.get());
     if (dev->get_api() == device_api::d3d12) {  // (Streamline and FSR: D3D12 only for now)
         fw::install_streamline_hooks(g_producer.get());
@@ -1101,6 +1234,8 @@ void on_reshade_present(effect_runtime* runtime) {
     g_frame_presented.store(true, std::memory_order_release);
     command_queue* queue = runtime->get_command_queue();
     if (!g_producer || !g_producer->ready() || !queue) return;
+    static unsigned foreground_mouse_probe = 0;
+    if ((foreground_mouse_probe++ % 60) == 0) ensure_foreground_mouse_hook();
     // (the game's ReShade effects on the presenter's picture: its preset handed over, its own effects off while the presenter draws them)
     fw::output_effects::after_present(runtime, g_producer->shared(), presenter_running(), g_in_process_running);
     if (queue->get_device()->get_api() == device_api::vulkan) {
@@ -2200,6 +2335,7 @@ __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE reshade_modul
 }
 
 __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE reshade_module) noexcept {
+    shutdown_foreground_mouse_hook();
     unregister_callbacks();
     // The producer (and hooks) stay alive: the module is pinned and hooks may still fire.
     reshade::unregister_addon(addon_module, reshade_module);

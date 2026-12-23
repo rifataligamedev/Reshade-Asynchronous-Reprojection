@@ -10,7 +10,7 @@ namespace fw {
 inline std::int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
 
 constexpr std::uint32_t kMagic = 0x46574152;  // 'FWAR'
-constexpr std::uint32_t kVersion = 98;  // (98: Reflex late-camera experiment; 97: Reflex-style fast gather; 96: adaptive present-lead and tether performance experiments; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
+constexpr std::uint32_t kVersion = 99;  // (99: foreground Raw Input observation; 98: Reflex late-camera experiment; 97: Reflex-style fast gather; 96: adaptive present-lead and tether performance experiments; 95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
 // (four: the presenter taking one in, one ready, and the add-on writing two - a game that starts its next frame before
 // the last one is presented (its tags and constants come first: Cyberpunk, Enshrouded) has two being written. Three
 // slots, 2026-10-28, dropped 43-55% of their frames before the presenter saw them - the reprojection fed at half the
@@ -418,6 +418,23 @@ struct Handoff {
     volatile LONG64 game_beat_qpc;    // the game side's last pass (QPC): older than half a second, the exe takes frames in again
 };
 
+// The add-on observes the game's own foreground WM_INPUT messages. One game-window thread writes;
+// the presenter drains them without making the game's input thread wait on the camera model.
+struct ForegroundMouseEvent { std::int64_t qpc; std::int32_t dx, dy; };
+constexpr std::uint32_t kForegroundMouseRingSize = 4096;
+struct ForegroundMouseRing {
+    volatile LONG64 written;
+    volatile LONG observed;  // 1 after the game's standard WM_INPUT path is confirmed
+    ForegroundMouseEvent events[kForegroundMouseRingSize];
+};
+inline void push_foreground_mouse_event(ForegroundMouseRing& ring, std::int64_t qpc, std::int32_t dx, std::int32_t dy) {
+    // Single producer: the game's registered raw-input window thread.
+    const LONG64 n = InterlockedCompareExchange64(&ring.written, 0, 0);
+    ring.events[n % kForegroundMouseRingSize] = {qpc, dx, dy};
+    MemoryBarrier();
+    InterlockedExchange64(&ring.written, n + 1);
+}
+
 struct Shared {
     std::uint32_t magic, version;
     std::uint32_t producer_pid, pad0;
@@ -470,6 +487,7 @@ struct Shared {
     Handoff handoff;  // (the intake in the game - see Handoff)
     volatile LONG64 timeline_count;
     TimelineEvent timeline[kTimeline];
+    ForegroundMouseRing foreground_mouse;
 };
 
 inline void push_event(Shared* s, EventKind kind, std::uint64_t frame, std::uint64_t extra = 0) {
@@ -480,6 +498,7 @@ inline void push_event(Shared* s, EventKind kind, std::uint64_t frame, std::uint
 }
 
 inline std::wstring map_name(DWORD pid) { return L"Local\\FrameWarp_" + std::to_wstring(pid); }
+inline std::wstring foreground_mouse_event_name(DWORD pid) { return L"Local\\FrameWarpForegroundMouse_" + std::to_wstring(pid); }
 inline std::wstring object_name(DWORD pid, std::uint64_t session, const wchar_t* what, int slot = -1, int tex = -1,
                                 std::uint32_t generation = 0) {
     std::wstring s = L"Local\\FrameWarp_" + std::to_wstring(pid) + L"_" + std::to_wstring(session) + L"_" + what;

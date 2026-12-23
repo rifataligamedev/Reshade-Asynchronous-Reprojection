@@ -65,6 +65,7 @@ jobs:
         run: cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON
 
       - name: Build add-on, presenter, shaders, and tests
+        id: build
         run: cmake --build build --config Release --parallel
 
       - name: Run camera estimator tests and benchmark
@@ -72,5 +73,6 @@ jobs:
           & .\\build\\Release\\estimator_tests.exe
 
       - name: Run camera prediction tests
+        if: ${{ always() && steps.build.outcome == 'success' }}
         run: |
           & .\\build\\Release\\pose_tests.exe

@@ -1,5 +1,6 @@
 #include "presenter/pose.hpp"
 #include "presenter/frame_clock.hpp"
+#include "shared/protocol.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -281,7 +282,19 @@ static void prediction_handles_abrupt_reversal() {
 // completed in the first 4 ms is not visible to the helper until its ~8 ms batch arrives; a
 // +12/-12 flick-and-reversal inside one batch can disappear completely. This is a limitation of
 // the OS-delivered data, not something the predictor can reconstruct.
-static void background_batch_loses_fast_flick_timing() {
+static static void foreground_mouse_ring_preserves_packets() {
+    ForegroundMouseRing ring{};
+    push_foreground_mouse_event(ring, 100, 7, -2);
+    push_foreground_mouse_event(ring, 200, -3, 5);
+    const LONG64 written = InterlockedCompareExchange64(&ring.written, 0, 0);
+    EXPECT(written == 2, "foreground mouse ring publishes both packets");
+    EXPECT(ring.events[0].qpc == 100 && ring.events[0].dx == 7 && ring.events[0].dy == -2,
+           "foreground mouse ring preserves the first packet and timestamp");
+    EXPECT(ring.events[1].qpc == 200 && ring.events[1].dx == -3 && ring.events[1].dy == 5,
+           "foreground mouse ring preserves the reversal packet and timestamp");
+}
+
+void background_batch_loses_fast_flick_timing() {
     PoseModel direct, batched;
     direct.mouse.set_spread(false);
     batched.mouse.set_spread(true);
@@ -774,6 +787,7 @@ int main() {
     fit_unsmoothed_camera(1, false);
     prediction_is_accurate_and_continuous();
     prediction_handles_abrupt_reversal();
+    foreground_mouse_ring_preserves_packets();
     background_batch_loses_fast_flick_timing();
     input_turn_matches_camera();
     driving_keeps_gain();

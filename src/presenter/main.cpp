@@ -3941,7 +3941,9 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             UINT size = sizeof(raw);
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
                 raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
-                (raw.data.mouse.lLastX || raw.data.mouse.lLastY) && !g_bench_input_owned.load(std::memory_order_relaxed))
+                (raw.data.mouse.lLastX || raw.data.mouse.lLastY) &&
+                InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
+                !g_bench_input_owned.load(std::memory_order_relaxed))
                 take_mouse(qpc_now(), raw.data.mouse.lLastX, raw.data.mouse.lLastY);
             break;  // DefWindowProc must still run for WM_INPUT cleanup
         }
@@ -3964,6 +3966,27 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // The in-process presenter's side of the mouse ring: creates it, starts the helper and feeds its events in, on a thread
 // of its own (the render thread never waits for the mouse).
+// Drain the game's foreground Raw Input packets. The hook only copies into this ring; it never waits on
+// PoseModel or the render thread.
+std::thread start_foreground_mouse_reader() {
+    return std::thread([]() {
+        const std::wstring name = foreground_mouse_event_name(g_app.pid);
+        HANDLE signal = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+        LONG64 read = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
+        while (g_app.running) {
+            if (signal) WaitForSingleObject(signal, 100);
+            else Sleep(100);
+            const LONG64 written = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
+            if (written - read > LONG64(kForegroundMouseRingSize)) read = written - kForegroundMouseRingSize;
+            for (; read < written; ++read) {
+                const ForegroundMouseEvent e = g_app.shared->foreground_mouse.events[read % kForegroundMouseRingSize];
+                take_mouse(e.qpc, e.dx, e.dy);
+            }
+        }
+        if (signal) CloseHandle(signal);
+    });
+}
+
 std::thread start_mouse_from_helper() {
     HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(MouseRing), mouse_ring_name(g_app.pid).c_str());
     auto* ring = map ? static_cast<MouseRing*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(MouseRing))) : nullptr;
@@ -3986,7 +4009,8 @@ std::thread start_mouse_from_helper() {
             if (written - read > LONG64(MouseRing::kSize)) read = written - MouseRing::kSize;
             for (; read < written; ++read) {
                 const MouseRing::Event e = ring->events[read % MouseRing::kSize];
-                take_mouse(e.qpc, e.dx, e.dy);
+                if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0)
+                    take_mouse(e.qpc, e.dx, e.dy);
             }
         }
     });
@@ -4145,11 +4169,15 @@ static int presenter_main(HINSTANCE instance, DWORD pid, const std::filesystem::
     // (not inside the game: raw input is one registration per process and usage - ours would take the game's mouse; there
     // a helper process reads it - see MouseRing)
     RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_INPUTSINK, g_app.overlay};  // generic desktop / mouse
+    std::thread foreground_mouse_reader = start_foreground_mouse_reader();
     std::thread mouse_reader;
     if (g_app.shadow) logf("shadow intake (development): Show original's intake beside FrameWarpPresenter.exe - no window, no claims");
     else if (g_app.game_intake) logf("the intake in the game: frames taken in on the game's own queue, handed to FrameWarpPresenter.exe - no window");
-    else if (g_app.in_process) mouse_reader = start_mouse_from_helper();
-    else if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) logf("raw input registration failed");
+    else if (g_app.in_process) {
+        if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0)
+            mouse_reader = start_mouse_from_helper();
+    } else if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
+               !RegisterRawInputDevices(&rid, 1, sizeof(rid))) logf("raw input registration failed");
     SetTimer(g_app.overlay, 1, 100, nullptr);
     follow_game_window();
     std::thread bench_input;
@@ -4170,6 +4198,7 @@ static int presenter_main(HINSTANCE instance, DWORD pid, const std::filesystem::
     renderer.join();
     controller.join();
     if (mouse_reader.joinable()) mouse_reader.join();
+    if (foreground_mouse_reader.joinable()) foreground_mouse_reader.join();
     if (bench_input.joinable()) bench_input.join();
     if (g_app.shared) g_app.shared->presenter.pid = 0;
     logf("exit");
