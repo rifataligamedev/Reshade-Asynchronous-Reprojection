@@ -10845,6 +10845,16 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
     return true;
 }
 
+void Renderer::restore_compute_state_after_external_work() {
+    // NGX may bind its own shader-visible descriptor heap, root signature, and pipeline state
+    // while evaluating Latewarp on this command list. Restore our heap before any later XPAR
+    // dispatch, and force the dispatch helpers to bind their own root signature and PSO again.
+    ID3D12DescriptorHeap* heaps[] = {heap_.Get()};
+    list_->SetDescriptorHeaps(1, heaps);
+    compute_root_bound_ = nullptr;
+    compute_pso_bound_ = nullptr;
+}
+
 void Renderer::tint_mask() {
     // (with split queues the HUD score belongs to the intake queue: magenta only)
     if (!(split_ ? shown_.mask : mask_ready_) || !private_[kPOutput].texture || !private_[kPHudScore].texture) return;
