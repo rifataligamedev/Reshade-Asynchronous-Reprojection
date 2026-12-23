@@ -357,7 +357,7 @@ int main() {
         };
         const double rotation_ms = timed_stage(true, 3);
         const double motion_ms = timed_stage(false, 3);
-        std::printf("estimator stages (diagnostic): rotation fit %.3f ms; translation fit %.3f ms\\n",
+        std::printf("estimator stages (diagnostic): rotation fit %.3f ms; translation fit %.3f ms\n",
                     rotation_ms, motion_ms);
         EXPECT(ms < 1.5, "estimator is cheap enough per game frame (median %.3f ms)", ms);
     }
