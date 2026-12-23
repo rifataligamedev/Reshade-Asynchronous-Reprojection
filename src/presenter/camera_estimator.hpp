@@ -31,7 +31,7 @@ public:
     // explains the samples' motion for focal lengths f (current) and fp (previous, 0: same). Returns
     // the mean squared residual (px^2). This rotation-only fit is used on distant samples before the
     // full six-parameter fit on inliers; keeping translation out here avoids solving three unused DOFs.
-    static double fit_rotation(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, double fp = 0) {
+    static double fit_rotation(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, double fp = 0, int max_iterations = 4) {
         if (fp <= 0) fp = f;
         auto residual = [&](const M3& R) {
             double sum = 0; int n = 0;
@@ -50,7 +50,7 @@ public:
         M3 R = rotation(omega);
         double best = residual(R);
         // Analytic Gauss-Newton Jacobian for rotation only; no finite-difference projections.
-        for (int it = 0; it < 4; ++it) {
+        for (int it = 0; it < max_iterations; ++it) {
             double A[3][3] = {}, g[3] = {};
             for (const auto& p : s) {
                 if (p.valid < 0.5f) continue;
@@ -96,7 +96,7 @@ public:
     // prior, prior_weight: a move to stay close to where the picture cannot tell (see update: estimated
     // motion vectors), weighted at prior_weight of the average weight the samples give the move.
     static double fit_motion(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, V3& T, double fp = 0,
-                             const V3* prior = nullptr, double prior_weight = 0) {
+                             const V3* prior = nullptr, double prior_weight = 0, int max_iterations = 5) {
         if (fp <= 0) fp = f;
         // Gauss-Newton with the exact Jacobian (one projection per sample and iteration). The rotation is
         // updated multiplicatively: R <- exp(delta) R, for which d(R c)/d(delta) = -[R c]x.
@@ -140,7 +140,7 @@ public:
             return lambda * c / used;
         };
         double best = 1e30, best_data = 1e30;
-        for (int it = 0; it < 5; ++it) {
+        for (int it = 0; it < max_iterations; ++it) {
             double A[6][6] = {}, g[6] = {};
             const double e = evaluate(R, T, A, g);
             if (it == 0) {
@@ -259,7 +259,7 @@ public:
         if (distant.size() >= 16) {
             if (!learned_locked_) learn_fov(distant, all, w, h, noisy, found);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
-            double e = fit_rotation(distant, w, h, f, omega, fp);  // distant samples constrain rotation; translation is fitted later
+            double e = fit_rotation(distant, w, h, f, omega, fp, 3);  // coarse rotation fit; the final fit keeps its full iteration budget
             // Reject samples the rotation does not explain (moving objects, near geometry), then refit.
             std::vector<double> errs;
             const M3 R = rotation(omega);
@@ -269,7 +269,7 @@ public:
             const double limit = std::max(1.0, 3.0 * sorted[sorted.size() / 2]);
             std::vector<MotionSample> inliers;
             for (std::size_t i = 0; i < distant.size(); ++i) if (errs[i] <= limit) inliers.push_back(distant[i]);
-            if (inliers.size() >= 16) e = fit_rotation(inliers, w, h, f, omega, fp);
+            if (inliers.size() >= 16) e = fit_rotation(inliers, w, h, f, omega, fp, 3);
             ok = std::isfinite(e) && std::sqrt(e) < acceptable(distant);
             last_residual_ = std::sqrt(e);
             // Estimated motion vectors that the plain fit cannot explain (a storm, water): the turn most of
@@ -326,7 +326,7 @@ public:
             valid = without_carried(valid);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
-            double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior);
+            double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
             std::vector<double> errs;
             const M3 R0 = rotation(o);
             for (const auto& p : valid) {
