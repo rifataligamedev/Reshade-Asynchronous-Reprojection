@@ -12,6 +12,12 @@ It is based on `performance-investigation` and carries forward the optional teth
 - **Presentation diagnostics:** includes `tools/diagnose-presentation.ps1` and the instructions in `dev/docs/presentation-path-investigation.md`. This is diagnostic-only; it does not change the presentation backend.
 - **Split-queue investigation:** documentation only. The prototype runtime changes were withdrawn because of a motion-vector resource-lifetime hazard; no unsafe split-queue implementation is included.
 
+## Command-recording overhead optimization
+
+The presenter now binds its shader-visible descriptor heap once after each command-list reset instead of redundantly rebinding the same heap in every compute dispatch. Compute root-signature binding is also cached per command list, including the texture-conversion path; the cache is invalidated after every command-list reset. The final presentation path still explicitly rebinds the presenter's heap after NGX, because NGX may have bound its own heap.
+
+These changes do not alter shader code, dispatch dimensions, resource transitions, or rendered output. They target CPU/driver command-recording overhead only. The expected benefit is fewer redundant D3D12 state-setting calls in dispatch-heavy frames; the size of the improvement has not yet been measured on hardware, so this is a source-level optimization rather than a claimed FPS or GPU-time gain.
+
 ## Runtime controls in the XPAR menu
 
 All three experiments are now controlled from the **Experimental Performance** section of the XPAR/ReShade menu. They can be switched while the game is running; no restart or environment-variable editing is needed. Each choice is saved per game in ReShade's configuration and is off by default.
