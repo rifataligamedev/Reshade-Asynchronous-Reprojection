@@ -10791,7 +10791,7 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
             reflex_gather_recorded_ = true;
             c.flags |= 8u;  // reserved in the own-warp shader; selects the compact inverse-homography kernel
             static bool logged_reflex_gather = false;
-            if (!logged_reflex_gather) { logf("XPAR: Reflex-style compact gather selected for a small pure camera turn"); logged_reflex_gather = true; }
+            if (!logged_reflex_gather) { notes_.emplace_back("XPAR: Reflex-style compact gather selected for a small pure camera turn"); logged_reflex_gather = true; }
         }
     }
     if (((c.flags & 4096) || seek) && warp_blocks_ && ensure_warp_list(ow, oh)) {
