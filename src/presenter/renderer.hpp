@@ -501,6 +501,8 @@ public:
     bool reflex_gather_recorded() const { return reflex_gather_recorded_; }
     // Overwrite the current frame's mapped inverse-homography slot after command recording but before submission.
     bool update_reflex_gather_matrix(const float source_to_target[16]);
+    // Run after earlier GPU work reaches a fence, immediately before this frame is submitted.
+    void set_reflex_late_update(std::function<void()> callback) { reflex_late_update_callback_ = callback; }
     // (the learned HUD detection alone: where nothing is learned, one pixel of each 2x2 a frame, turning - see cs_hud_count; on by
     // default, FW_HUD_SPARSE_OFF in seq_replay)
     void set_hud_sparse(bool on) { hud_sparse_ = on; }
@@ -873,6 +875,11 @@ private:
     void signal_refresh();
     void release_intake_gate();
     HANDLE fence_event_ = nullptr;
+    // Adapted from Reflex2 FrameWarp ReShade: a ready fence and a CPU-released GPU gate.
+    ComPtr<ID3D12Fence> reflex_late_ready_fence_, reflex_late_gate_fence_;
+    HANDLE reflex_late_event_ = nullptr;
+    UINT64 reflex_late_gate_value_ = 0;
+    std::function<void()> reflex_late_update_callback_;
     std::uint64_t fence_values_[2] = {}, frame_values_[kRing] = {};
     int context_ = 0, ring_pos_[2] = {0, 0};
     std::uint64_t timestamp_frequencies_[2] = {1, 1};

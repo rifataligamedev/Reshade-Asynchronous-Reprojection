@@ -41,6 +41,7 @@
 #include <mutex>
 #include <string>
 #include "addon/diag.hpp"
+#include "addon/foreground_mouse.hpp"
 
 using namespace reshade::api;
 
@@ -141,6 +142,13 @@ void remove_foreground_mouse_hook_locked() {
 void ensure_foreground_mouse_hook() {
     fw::Shared* shared = g_producer ? g_producer->shared() : nullptr;
     if (!shared || !shared->game_hwnd) return;
+    char takeover[8] = {};
+    size_t takeover_size = sizeof(takeover);
+    if (reshade::get_config_value(nullptr, "FrameWarp", "ForegroundMouseTakeover", takeover, &takeover_size) &&
+        takeover[0] == '1' && fw::start_foreground_mouse_takeover(shared, g_module)) {
+        shutdown_foreground_mouse_hook();
+        return;
+    }
 
     UINT count = 0;
     if (GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return;

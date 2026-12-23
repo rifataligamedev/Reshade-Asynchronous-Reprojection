@@ -3129,6 +3129,8 @@ void render_thread() {
                 // Keep the original prediction if it would exceed Auto 5's edge budget or leave the small-turn path.
                 if (reflex_gather_recorded && settings.reflex_late_camera && settings.reflex_fast_gather &&
                     settings.auto_prediction == 5 && !settings.invert_warp && late_edge_ready) {
+                    // The callback runs after the queue ready fence, at the GPU-side late-latch gate.
+                    renderer.set_reflex_late_update([&]() {
                     // Low-overhead opt-in telemetry: determine whether the late latch is starved by Auto 5's
                     // slew cap, has no elapsed input window, is edge-limited, or fails to update the mapped matrix.
                     struct LateStats {
@@ -3190,6 +3192,8 @@ void render_thread() {
                         stats = LateStats{};
                         stats.since = sample_wall;
                     }
+    
+                    });
                 }
                 if (!unmoved && warped) { fill_cam = p.camera; fill_cam_ok = generated < 0; }
                 // Sequence recording: the first refresh drawn for each game frame shown, as drawn - and its warp's inputs, for

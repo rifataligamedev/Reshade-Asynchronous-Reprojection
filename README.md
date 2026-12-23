@@ -290,6 +290,24 @@ FrameWarp's depth-choice messages. Routine FrameWarp diagnostics are disabled wh
 crash and add-on initialization-failure reports remain available. Developer test installations may
 force diagnostics on with `DiagnosticsOn=1` under `[FrameWarp]` in `ReShade.ini`.
 
+## Experimental foreground mouse capture
+
+The default foreground observer does not change the game's Raw Input registration. An optional, more
+aggressive backend can capture mouse reports on a dedicated high-priority window thread and forward
+them to the game:
+
+```ini
+[FrameWarp]
+ForegroundMouseTakeover=1
+```
+
+This is **off by default** because it redirects the game's Raw Input registration and forwards synthetic
+`WM_INPUT` handles. It only activates when the game executable imports both `RegisterRawInputDevices`
+and `GetRawInputData`, and does not import `GetRawInputBuffer`. Games that dynamically resolve these
+APIs or read Raw Input from another module may not be compatible; leave the option off for those games.
+If the backend cannot initialise or re-route an existing registration, XPAR keeps its non-invasive
+foreground observer.
+
 ## Building from source
 
 Requirements: Visual Studio 2022 or later (C++ x64 workload), the Windows SDK and CMake 3.24 or later.

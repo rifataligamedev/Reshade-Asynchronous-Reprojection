@@ -19,6 +19,10 @@ FrameWarp uses the following third-party components.
   FSR DLLs at run time; the data layouts it reads follow AMD's public FidelityFX SDK and FSR 2 headers
   (Copyright (c) Advanced Micro Devices, Inc., MIT License). https://github.com/GPUOpen-LibrariesAndSDKs
 
+* **Reflex2 FrameWarp ReShade input-capture and GPU late-gate adaptations.** Copyright (c) 2026 chasmlol.
+  MIT License; the required notice is included in `third_party/licenses/Reflex2-FrameWarp-ReShade-MIT.txt`.
+  Source: https://github.com/chasmlol/reflex2-framewarp-reshade
+
 NVIDIA, RTX, DLSS and Reflex are trademarks of NVIDIA Corporation. AMD, FidelityFX and FSR are
 trademarks of Advanced Micro Devices, Inc. FrameWarp is an independent project and is not affiliated
 with or endorsed by NVIDIA, AMD, the ReShade project, or any game developer.

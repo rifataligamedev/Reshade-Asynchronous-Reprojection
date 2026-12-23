@@ -7736,6 +7736,7 @@ Renderer::~Renderer() {
     if (queue_ && fences_[0]) wait_idle();
     if (fx_) fx_->detach();
     if (fence_event_) CloseHandle(fence_event_);
+    if (reflex_late_event_) CloseHandle(reflex_late_event_);
     if (waitable_) CloseHandle(waitable_);
 }
 
@@ -7847,6 +7848,11 @@ bool Renderer::init(const LUID& adapter_luid, HWND window, std::uint32_t width, 
     if (FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&warp_fence_)))) warp_fence_.Reset();  // (none: the intake runs as before)
     warps_signaled_ = gate_requested_ = 0;
     fence_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // Optional resources: failure leaves the pre-submit late-update fallback usable.
+    if (SUCCEEDED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&reflex_late_ready_fence_))) &&
+        SUCCEEDED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&reflex_late_gate_fence_))))
+        reflex_late_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!reflex_late_event_) { reflex_late_ready_fence_.Reset(); reflex_late_gate_fence_.Reset(); }
 
     static_assert(kSrcSrv + kSlots * kTexCount <= kPrivUav && kPrivUav + kPCount <= kPrivSrv && kPrivSrv + kPCount <= kX,
                   "descriptor ranges overlap");
@@ -11001,6 +11007,35 @@ void Renderer::execute(std::int64_t* submit_qpc) {
         gate_requested_ = std::max(gate_requested_, target);
         gate_last_end_ = s0 + span;
         ++gate_gaps_[k];
+    }
+    // GPU-side late latch, adapted from Reflex2 FrameWarp ReShade (MIT, chasmlol).
+    // The queue signals after work already ahead of this refresh, then waits at a gate.
+    // The CPU samples fresh input and updates the mapped camera matrix before releasing it.
+    if (context_ == 0 && reflex_gather_recorded_ && reflex_late_update_callback_) {
+        auto callback = reflex_late_update_callback_;
+        reflex_late_update_callback_ = {};
+        bool gated = false;
+        const UINT64 value = ++reflex_late_gate_value_;
+        if (reflex_late_ready_fence_ && reflex_late_gate_fence_ && reflex_late_event_) {
+            const HRESULT ready_hr = q->Signal(reflex_late_ready_fence_.Get(), value);
+            const HRESULT gate_hr = SUCCEEDED(ready_hr) ? q->Wait(reflex_late_gate_fence_.Get(), value) : E_FAIL;
+            if (SUCCEEDED(ready_hr) && SUCCEEDED(gate_hr)) {
+                gated = true;
+                ResetEvent(reflex_late_event_);
+                if (reflex_late_ready_fence_->GetCompletedValue() < value &&
+                    SUCCEEDED(reflex_late_ready_fence_->SetEventOnCompletion(value, reflex_late_event_)))
+                    WaitForSingleObject(reflex_late_event_, 2);
+                // Even on timeout, the command list cannot execute until this gate is released.
+                // Updating now is safe; the timeout only means we did not catch the exact GPU arrival.
+                try { callback(); } catch (...) { /* always release the GPU gate */ }
+                reflex_late_gate_fence_->Signal(value); // CPU-side signal; queue->Signal would queue behind its own Wait.
+            }
+        }
+        if (!gated) {
+            // Synchronization unavailable: retain the original pre-submit update rather than lose it.
+            try { callback(); } catch (...) {}
+        }
+        reflex_gather_recorded_ = false;
     }
     // Capture the refresh submission at the actual queue handoff, after command-list
     // closing and queue-wait setup. This makes GPU-start minus submit a real queue-delay
