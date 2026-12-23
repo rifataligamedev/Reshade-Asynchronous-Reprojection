@@ -1447,22 +1447,36 @@ void render_thread() {
     double log_since = now_seconds();
 
     LONG64 foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+    bool foreground_mouse_was_observed = false;
     bool foreground_mouse_announced = false;
     auto drain_foreground_mouse = [&]() -> int {
         if (g_app.shadow || g_app.game_intake) return 0;
-        if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
-            const LONG64 current = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
-            if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
-                foreground_mouse_read = current;
+        LONG state = InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0);
+        if (state == kForegroundMouseStarting) return 0;  // first packet is being published; don't switch yet
+        if (state == kForegroundMouseFallback) {
+            if (!foreground_mouse_was_observed) return 0;
+            std::unique_lock<std::mutex> source_lock(g_mouse_source_mutex, std::try_to_lock);
+            if (!source_lock.owns_lock()) return 0;
+            state = InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0);
+            if (state == kForegroundMouseFallback) {
+                // The observer has shut down. Discard its tail before resuming the background stream.
+                foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+                foreground_mouse_was_observed = false;
                 return 0;
             }
+            if (state != kForegroundMouseActive) return 0;
         }
+        if (state != kForegroundMouseActive) return 0;
         std::unique_lock<std::mutex> source_lock(g_mouse_source_mutex, std::try_to_lock);
         if (!source_lock.owns_lock()) return 0;
-        if (InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0) == 0) {
+        state = InterlockedCompareExchange(&sh.foreground_mouse.observed, 0, 0);
+        if (state == kForegroundMouseFallback) {
             foreground_mouse_read = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
+            foreground_mouse_was_observed = false;
             return 0;
         }
+        if (state != kForegroundMouseActive) return 0;
+        foreground_mouse_was_observed = true;
         const LONG64 written = InterlockedCompareExchange64(&sh.foreground_mouse.written, 0, 0);
         if (written - foreground_mouse_read > static_cast<LONG64>(kForegroundMouseRingSize))
             foreground_mouse_read = written - static_cast<LONG64>(kForegroundMouseRingSize);
@@ -1471,7 +1485,7 @@ void render_thread() {
         while (foreground_mouse_read < written && drained < 128) {
             const ForegroundMouseEvent e = sh.foreground_mouse.events[foreground_mouse_read % kForegroundMouseRingSize];
             if (sh.overlay_open) {
-                if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", e.qpc, e.dx, e.dy);
+                if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
                 ++foreground_mouse_read;
                 ++drained;
                 continue;
@@ -1484,7 +1498,7 @@ void render_thread() {
             if (!g_app.model.mouse.try_add(seconds(e.qpc), e.dx, e.dy, false)) break;
             ++applied;
             g_mouse_foreground_mode = true;
-            if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", e.qpc, e.dx, e.dy);
+            if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
             if (!foreground_mouse_announced) {
                 logf("foreground raw mouse stream active; background input fallback bypassed");
                 foreground_mouse_announced = true;
@@ -1494,6 +1508,7 @@ void render_thread() {
         }
         return applied;
     };
+
     while (g_app.running) {
         // (the swapchain frees a buffer only after a present: after a refresh with nothing new to show, none
         // to wait for - without pacing, a short sleep instead)

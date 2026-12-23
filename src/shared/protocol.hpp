@@ -422,9 +422,14 @@ struct Handoff {
 // the presenter drains them without making the game's input thread wait on the camera model.
 struct ForegroundMouseEvent { std::int64_t qpc; std::int32_t dx, dy; };
 constexpr std::uint32_t kForegroundMouseRingSize = 4096;
+// observed is a handover state: fallback -> starting -> active. The intermediate state
+// prevents the presenter from disabling fallback before the first foreground packet is published.
+constexpr LONG kForegroundMouseFallback = 0;
+constexpr LONG kForegroundMouseActive = 1;
+constexpr LONG kForegroundMouseStarting = 2;
 struct ForegroundMouseRing {
     volatile LONG64 written;
-    volatile LONG observed;  // 1 after the game's standard WM_INPUT path is confirmed
+    volatile LONG observed;
     ForegroundMouseEvent events[kForegroundMouseRingSize];
 };
 inline void push_foreground_mouse_event(ForegroundMouseRing& ring, std::int64_t qpc, std::int32_t dx, std::int32_t dy) {

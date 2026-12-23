@@ -102,10 +102,15 @@ LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARA
                     (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
                     fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire);
                     if (shared && shared->magic == fw::kMagic) {
-                        // Switch sources first; the render thread polls the ring before prediction and before late latch.
-                        InterlockedExchange(&shared->foreground_mouse.observed, 1);
+                        // On the first packet, suppress fallback while publishing the ring entry, then expose
+                        // the foreground stream. The presenter must not switch sources on a half-published packet.
+                        const bool starting = InterlockedCompareExchange(
+                            &shared->foreground_mouse.observed, fw::kForegroundMouseStarting,
+                            fw::kForegroundMouseFallback) == fw::kForegroundMouseFallback;
                         fw::push_foreground_mouse_event(shared->foreground_mouse, fw::qpc_now(),
                                                         raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+                        if (starting)
+                            InterlockedExchange(&shared->foreground_mouse.observed, fw::kForegroundMouseActive);
                     }
                 }
             }
