@@ -7875,7 +7875,7 @@ bool Renderer::init(const LUID& adapter_luid, HWND window, std::uint32_t width, 
         b.Buffer.NumElements = 5;
         for (UINT tb = 0; tb < kWTables; ++tb) device_->CreateShaderResourceView(nullptr, &b, cpu(note_desc(kWSrv(tb) + 25, nullptr)));
         // t6 is the compact gather's StructuredBuffer<float4>. Keep a valid typed-null
-        // descriptor in every warp table; w_dispatch replaces it only for the gather PSO.
+        // descriptor in every warp table; create_pipelines replaces kWWarp's slot if mapping succeeds.
         D3D12_SHADER_RESOURCE_VIEW_DESC gather_null{};
         gather_null.Format = DXGI_FORMAT_UNKNOWN;
         gather_null.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
