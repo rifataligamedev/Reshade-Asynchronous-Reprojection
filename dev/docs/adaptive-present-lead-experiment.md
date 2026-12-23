@@ -1,8 +1,6 @@
 # Adaptive present-lead response experiment
 
-Branch: `adaptive-present-lead-experiment`
-
-This experiment is integrated into `consolidated-testing` and can be switched live from the XPAR menu under **Experimental Performance**. It is off by default; the established controller remains in use unless enabled.
+Integrated in `consolidated-testing` as an opt-in setting under the XPAR menu's **Experimental Performance** section. It is off by default; the established controller remains in use unless enabled.
 
 ## Why
 
@@ -15,11 +13,11 @@ This can leave the presenter using an undersized lead during a sustained GPU-loa
 - Re-evaluate after 60 matched presents instead of 120.
 - Use the 95th percentile of the ready-time samples rather than the 99th percentile. With half-sized windows, p99 can effectively become the single worst sample; p95 is intended to retain headroom without letting one isolated timing spike dominate.
 - Increase the upward slew limit from 0.03 to 0.08 ms per refresh (at 120 Hz, 9.6 ms/s), while retaining the 0.01 ms downward limit (1.2 ms/s).
-- Leave the existing late-present margin logic, pressure detection, progressive-work shedding, and manual present-lead setting intact.
+- Keep the existing late-present margin logic and manual present-lead setting. Automatic GPU-deadline work shedding is separate from this option: it now activates only after measured GPU-ready time approaches the actual wake-up-to-composition budget for two consecutive windows, then restores full estimator work after four clear windows.
 
 ## What must be measured
 
-Compare this branch with `performance-investigation` under the same workloads, display mode, GPU clocks, and game settings. Include both steady load and abrupt load changes.
+Compare the established controller with the opt-in faster controller in the same consolidated build, under the same workloads, display mode, GPU clocks, and game settings. Include both steady load and abrupt load changes.
 
 Primary outcomes:
 - missed/late refreshes and presents displayed one refresh later;
@@ -32,5 +30,6 @@ Also check camera-motion smoothness: the lead changes the planned wake-up/camera
 ## Safety and status
 
 - The experiment is opt-in in `consolidated-testing`; the default controller remains the established 120-present / P99 / 0.03 ms-upward-slew behavior.
-- No Windows build, D3D12 runtime test, PresentMon capture, or Pascal GPU test has been performed here.
-- Do not treat it as a proven improvement until the above A/B measurements pass.
+- The Windows CI build successfully compiled the presenter on the integrated revision, but no PresentMon capture or display-pacing A/B test has been performed.
+- The hardware-independent test suite has an intermittent camera-estimator CPU-cost failure; that is tracked separately and is not evidence for or against the lead controller.
+- No Pascal GPU test has been performed. Do not treat this experiment as a proven improvement until the above A/B measurements pass.
