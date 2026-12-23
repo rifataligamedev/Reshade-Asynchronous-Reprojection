@@ -8265,7 +8265,7 @@ bool Renderer::set_tether_span_pyramid(bool on) {
 }
 
 void Renderer::w_dispatch(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, UINT groups_x, UINT groups_y) {
-    // begin() binds the presenter's shader-visible heap once for this command list.
+    // The command-list reset path binds the presenter's shader-visible heap once.
     // Rebinding it for every dispatch is redundant and adds CPU command-recording overhead.
     if (compute_root_bound_ != root_w_.Get()) {
         list_->SetComputeRootSignature(root_w_.Get());
