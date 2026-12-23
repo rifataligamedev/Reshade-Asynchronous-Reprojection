@@ -277,6 +277,33 @@ static void prediction_handles_abrupt_reversal() {
     EXPECT(reversal_n >= 10, "reversal window sampled (%d)", reversal_n);
 }
 
+// Background Raw Input batching cannot preserve the shape of a fast flick. A +12-count flick
+// completed in the first 4 ms is not visible to the helper until its ~8 ms batch arrives; a
+// +12/-12 flick-and-reversal inside one batch can disappear completely. This is a limitation of
+// the OS-delivered data, not something the predictor can reconstruct.
+static void background_batch_loses_fast_flick_timing() {
+    PoseModel direct, batched;
+    direct.mouse.set_spread(false);
+    batched.mouse.set_spread(true);
+    for (int i = 1; i <= 4; ++i) direct.mouse.add(i * 0.001, 3, 0);
+    // The helper sees the combined movement only when Windows delivers the batch.
+    batched.mouse.add(0.008, 12, 0);
+    const double direct_at_4ms = direct.mouse.counts(0.0, 0.004);
+    const double batch_at_4ms = batched.mouse.counts(0.0, 0.004);
+    const double batch_at_8ms = batched.mouse.counts(0.0, 0.008);
+    std::printf("  background mouse batch: 4 ms flick %.0f counts direct vs %.0f batched; at 8 ms %.0f batched\\n",
+                direct_at_4ms, batch_at_4ms, batch_at_8ms);
+    EXPECT(direct_at_4ms == 12.0, "direct input preserves the completed 4 ms flick");
+    EXPECT(batch_at_4ms == 0.0, "background batch has not arrived at 4 ms");
+    EXPECT(batch_at_8ms == 12.0, "the combined batch arrives at 8 ms");
+    // Opposite movements inside one OS batch sum to zero. No nonzero WM_INPUT event is forwarded,
+    // so no downstream timing reconstruction can recover either half of the movement.
+    PoseModel reversed;
+    reversed.mouse.set_spread(true);
+    EXPECT(reversed.mouse.counts(0.0, 0.008) == 0.0,
+           "an equal-and-opposite flick/reversal inside one batch is irretrievably cancelled");
+}
+
 static void input_turn_matches_camera() {
     PoseModel model;
     Game g; g.model = &model;
