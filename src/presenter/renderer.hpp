@@ -239,9 +239,12 @@ public:
                       kPassAnalyzeOnly, kPassShareOnly,
                       // (the start of an intake piece after intake_break: a gap, not counted - as kPassWarpStart)
                       kPassPiece, kPassKinds };
-    struct PassTimes { double ms[kPassKinds] = {}; std::uint32_t frames = 0, warps = 0, field_warps = 0; };
+    struct PassTimes {
+        double ms[kPassKinds] = {}, p95_ms[kPassKinds] = {}, p99_ms[kPassKinds] = {};
+        std::uint32_t samples[kPassKinds] = {}, frames = 0, warps = 0, field_warps = 0;
+    };
     void pass_stamp(IntakePass pass);
-    PassTimes take_pass_times() { const PassTimes t = pass_times_; pass_times_ = {}; return t; }
+    PassTimes take_pass_times();
     // Debug: tints the no-warp mask and the HUD score onto the warped output (call after Latewarp).
     void tint_mask();
     // Rebind XPAR's descriptor heap and invalidate cached compute state after third-party command-list work (e.g. NGX).
@@ -1192,6 +1195,9 @@ private:
     std::uint8_t pass_ids_[kRing][kPassStamps] = {};
     int pass_count_[kRing] = {};
     PassTimes pass_times_;
+    static constexpr std::uint32_t kPassSampleWindow = 128;
+    double pass_samples_[kPassKinds][kPassSampleWindow]{};
+    std::uint32_t pass_sample_count_[kPassKinds]{}, pass_sample_next_[kPassKinds]{};
     void mark_stage() {
         if (stage_stamps_ && stages_marked_ < 3) list_->EndQuery(stage_stamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, frame_index_ * 3 + stages_marked_++);
     }
