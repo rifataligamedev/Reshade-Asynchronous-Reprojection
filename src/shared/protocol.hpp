@@ -10,7 +10,7 @@ namespace fw {
 inline std::int64_t qpc_now() { LARGE_INTEGER v; QueryPerformanceCounter(&v); return v.QuadPart; }
 
 constexpr std::uint32_t kMagic = 0x46574152;  // 'FWAR'
-constexpr std::uint32_t kVersion = 95;  // (95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
+constexpr std::uint32_t kVersion = 96;  // (95: Shared::handoff, the intake in the game; 94: Settings::dev_features_off; 93: Settings::whole_pixels; 92: Settings::even_pacing; 90: a test build installed 2026-11-12, never committed)
 // (four: the presenter taking one in, one ready, and the add-on writing two - a game that starts its next frame before
 // the last one is presented (its tags and constants come first: Cyberpunk, Enshrouded) has two being written. Three
 // slots, 2026-10-28, dropped 43-55% of their frames before the presenter saw them - the reprojection fed at half the
@@ -167,6 +167,9 @@ struct Settings {
     std::uint32_t whole_pixels;        // default on: the warp's picture from the nearest of the game's pixels, never a blend of neighbours -
                                        // a blend softened fine detail by how far between pixels the warp landed, a turn going sharp and soft
                                        // with its speed (Renderer::set_whole_pixels; saved per game)
+    std::uint32_t adaptive_present_lead; // experimental: faster automatic present-lead controller (live toggle; saved per game)
+    std::uint32_t tether_span_pyramid;   // experimental: exact span-search acceleration (live toggle; saved per game)
+    std::uint32_t tether_fine_fast;      // experimental: three-pass fine tether solver (live toggle; saved per game)
     std::uint32_t dev_features_off;    // development (the panel's "Feature test", shown with ShowAllSettings=1; never saved, 0 each launch):
                                        // categories of work switched off by what they do in the picture - DevFeature bits, applied over the
                                        // settings above by the presenter (main.cpp, apply_feature_test) and the add-on's HUD capture
