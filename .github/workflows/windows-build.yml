@@ -1,0 +1,33 @@
+name: Windows build and tests
+
+on:
+  push:
+    branches:
+      - consolidated-testing
+  pull_request:
+    branches:
+      - consolidated-testing
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out XPAR
+        uses: actions/checkout@v4
+
+      - name: Check out NVIDIA NGX SDK
+        shell: pwsh
+        run: git clone --depth 1 https://github.com/NVIDIA/DLSS third_party/DLSS
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON
+
+      - name: Build add-on, presenter, shaders, and tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run hardware-independent tests
+        run: ctest --test-dir build -C Release --output-on-failure -E "^pipeline$"
