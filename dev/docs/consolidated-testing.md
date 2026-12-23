@@ -25,6 +25,7 @@ All three experiments are now controlled from the **Experimental Performance** s
 - **Faster adaptive present lead:** switches between the established controller (120 matched presents, P99, 0.03 ms maximum upward slew) and the faster experiment (60 matched presents, P95, 0.08 ms maximum upward slew). The downward slew remains unchanged.
 - **Tether span pyramid:** its optional pipelines are prepared when the presenter starts. If they cannot be created, the menu option is returned to off and the established span search remains active.
 - **Fast tether solver (3 passes):** selects the optional three-pass shader, which is compiled during renderer initialization. If its pipeline is unavailable, XPAR switches the option back off and uses the original five-pass solver.
+- **Reflex-style fast gather (small turns):** selects an exact inverse 2D homography for small, depth-independent turns. It automatically falls back unless the scene is a simple pure turn with no mask, tether field, moving-object correction, or history fill.
 
 All three options remain off by default. The former environment-variable switches are no longer needed for these three experiments.
 
@@ -40,6 +41,7 @@ For presentation-path diagnosis, follow `dev/docs/presentation-path-investigatio
 - This integration has **not** been built with Windows/MSVC/FXC, run through D3D12, or tested on a Pascal GPU.
 - The three-pass solver and tether-span pyramid remain optional because their real GPU performance and image quality have not been validated.
 - The adaptive present-lead experiment also needs Windows capture and smoothness testing. Faster lead adaptation is a hypothesis, not a measured performance win. It is opt-in so the default behavior remains the established controller.
+- The Reflex-style gather path has only received source-level review and mathematical mapping checks; it has not been compiled with FXC/DXC, run through D3D12, or measured on a GPU. It remains off by default.
 - Do not interpret successful GitHub merges as proof that the combined branch compiles or behaves correctly.
 
 The goal is one build for all testing. Keep this branch as the single integration target and add future experiments here after reviewing them for compatibility.
