@@ -12,7 +12,7 @@ NVIDIA's public explanation and latency measurements are in the [Reflex 2 announ
 The independent [Reflex 2 Warp Lab](https://github.com/chasmlol/reflex2-warp-lab) calls the real NGX Latewarp runtime directly and documents tests against one runtime build. Its README and [reverse-engineering findings](https://github.com/chasmlol/reflex2-warp-lab/blob/main/docs/FINDINGS.md) report:
 
 1. A depth-aware forward-splat pass with nearest-surface priority, followed by a resolve/gather pass.
-2. A simpler gather path for small rotations (the lab's static analysis describes a 2-degree selection threshold).
+2. A simpler gather path for rotations under 2 degrees when the centre remains on screen.
 3. A no-warp mask for pixels such as HUD and first-person weapons.
 4. Blue-noise/randomized fallback to the original image around holes and disocclusions.
 5. A 128-byte GPU matrix buffer that is read when the GPU executes the warp, allowing the camera data to be updated after command recording.
@@ -54,6 +54,8 @@ The experiment changes neither the existing depth-aware splat nor the quality-ha
 ## Implemented experiment: late camera matrix update
 
 The second transferable technique is now an opt-in experiment paired with the compact gather path.
+
+Important distinction: Warp Lab found NVIDIA's 128-byte MatrixBuffer mode replaces the four matrix pointers and selects scatter+gather; it is not the same kernel as NVIDIA's small-turn gather. XPAR's adaptation is deliberately narrower: it stores only the inverse 3x3 homography needed by its own pure-turn gather shader. It is inspired by the late-update contract, not a byte-for-byte implementation of NVIDIA's buffer ABI.
 
 - Each in-flight renderer frame has a 256-byte slot in a persistently mapped D3D12 upload buffer. The shader reads the inverse homography from a structured-buffer SRV at t31.
 - The slot is selected from the renderer's existing frame/allocator ring. The renderer waits for that allocator's fence before reusing its slot, so the CPU does not overwrite a matrix still being read by the GPU.
