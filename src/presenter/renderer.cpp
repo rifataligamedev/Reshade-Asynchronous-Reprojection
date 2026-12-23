@@ -4166,6 +4166,18 @@ float2 ow_lands_raw(float2 s, float3 f) {
 // ends on whichever its steps happen to reach: neighbouring pixels can take different ones (doubled edges).
 bool ow_search(float2 uv, out float2 src) {
     src = uv;
+    // Reflex-inspired small-turn gather: the CPU supplies the inverse 2D homography for the
+    // depth-independent path. This replaces the iterative fixed-point search with one exact
+    // projective lookup. The host only enables it when masks, tethering, movers and history are absent.
+    if (flags & 8u) {
+        const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        const float x = ndc.x * wh0.x + ndc.y * wh0.w + wh1.z;
+        const float y = ndc.x * wh0.y + ndc.y * wh1.x + wh1.w;
+        const float w = ndc.x * wh0.z + ndc.y * wh1.y + wh2.x;
+        if (!(w > 1e-6)) return false;
+        src = float2(x / w * 0.5 + 0.5, 0.5 - y / w * 0.5);
+        return true;
+    }
     if ((flags & 65536) && wproj.w < 0) src -= ow_between_guess(uv);
     const int steps = (flags & 128) ? 12 : 6;
     [loop] for (int it = 0; it < steps; ++it) {
@@ -10657,6 +10669,46 @@ bool Renderer::own_warp(const IngestedSource& src, bool use_ui_tags, bool use_ma
                 transition(private_[kPPush0], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
             if (ok) set_x_srv(wt + 26, kPPush0);
+        }
+    }
+    // NVIDIA Reflex 2 uses a direct gather path for small camera rotations. XPAR already has
+    // depth-aware splatting, z-priority claims, masks and edge handling; those paths remain untouched.
+    // This opt-in analogue is narrower: pure turns with no mask/tether/mover/history work can invert
+    // the camera homography exactly and avoid the six-step per-pixel search.
+    if (reflex_fast_gather_ && no_depth && !mask && !remembered && !fill && !stretched && !own_motion && !gen &&
+        !layer && !warp_paths_ && !in_paths_ && tether_field == kPCount && input_to_target == nullptr) {
+        const double h[9] = {double(m[0]), double(m[1]), double(m[3]),
+                             double(m[4]), double(m[5]), double(m[7]),
+                             double(m[12]), double(m[13]), double(m[15])};
+        const double det = h[0] * (h[4] * h[8] - h[5] * h[7]) -
+                           h[1] * (h[3] * h[8] - h[5] * h[6]) +
+                           h[2] * (h[3] * h[7] - h[4] * h[6]);
+        if (std::isfinite(det) && std::fabs(det) > 1e-12) {
+            const double inv[9] = {
+                (h[4] * h[8] - h[5] * h[7]) / det, (h[2] * h[7] - h[1] * h[8]) / det, (h[1] * h[5] - h[2] * h[4]) / det,
+                (h[5] * h[6] - h[3] * h[8]) / det, (h[0] * h[8] - h[2] * h[6]) / det, (h[2] * h[3] - h[0] * h[5]) / det,
+                (h[3] * h[7] - h[4] * h[6]) / det, (h[1] * h[6] - h[0] * h[7]) / det, (h[0] * h[4] - h[1] * h[3]) / det};
+            // Keep the fast path to a small turn: centre displacement <= ~2 degrees at a 90-degree
+            // horizontal FOV, with a loose edge guard so the projective mapping stays well behaved.
+            const double sample[5][2] = {{0.0, 0.0}, {-1.0, 0.0}, {1.0, 0.0}, {0.0, -1.0}, {0.0, 1.0}};
+            double centre_shift = 0.0, edge_shift = 0.0;
+            bool safe = true;
+            for (int i = 0; i < 5; ++i) {
+                const double x = sample[i][0], y = sample[i][1];
+                const double tx = x * h[0] + y * h[3] + h[6];
+                const double ty = x * h[1] + y * h[4] + h[7];
+                const double tw = x * h[2] + y * h[5] + h[8];
+                if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tw) || tw <= 1e-6) { safe = false; break; }
+                const double shift = 0.5 * std::hypot(tx / tw - x, ty / tw - y);
+                if (!std::isfinite(shift)) { safe = false; break; }
+                if (i == 0) centre_shift = shift;
+                else edge_shift = std::max(edge_shift, shift);
+            }
+            for (double v : inv) safe = safe && std::isfinite(v);
+            if (safe && centre_shift <= 0.018 && edge_shift <= 0.04) {
+                for (int i = 0; i < 9; ++i) wc[20 + i] = static_cast<float>(inv[i]);
+                c.flags |= 8u;  // reserved in the own-warp shader; means inverse-homography gather
+            }
         }
     }
     if (((c.flags & 4096) || seek) && warp_blocks_ && ensure_warp_list(ow, oh)) {
