@@ -3149,11 +3149,16 @@ void render_thread() {
                     const double sample_wall = now_seconds();
                     if (stats.since == 0.0) stats.since = sample_wall;
                     const double elapsed = std::clamp(sample_wall - camera_sample_wall, 0.0, 0.003);
-                    const double late_step = std::min(elapsed, late_slew_remaining);  // stay within Auto 5's existing +0.25 ms/refresh slew
-                    const double late_time = std::min(t_camera + now_ahead + late_step, late_max_time);
+                    const double base_late_time = t_camera + now_ahead;
+                    const double late_step = std::min(elapsed, late_slew_remaining);  // forward movement still obeys Auto 5's slew reservation
+                    const double late_time = std::min(base_late_time + late_step, late_max_time);
                     if (late_slew_remaining <= 1e-6) ++stats.no_budget;
-                    else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
-                    else {
+                    if (elapsed <= 1e-6 || late_time <= base_late_time + 1e-6) ++stats.no_window;
+
+                    // Fresh packets can change the camera prediction even when Auto 5 has
+                    // no remaining forward-slew budget. Re-evaluate at the already-approved
+                    // camera time in that case; only moving the timestamp consumes slew.
+                    if (late_input_packets > 0 || late_time > base_late_time + 1e-6) {
                         Prediction late = g_app.model.predict(late_time);
                         const double input_component_delta_mrad =
                             std::hypot(late.input_yaw - p.input_yaw, late.input_pitch - p.input_pitch) * 1000.0;
@@ -3169,7 +3174,7 @@ void render_thread() {
                                                                  view_matrix(late.camera, origin, z_sign));
                             if (renderer.update_reflex_gather_matrix(late_m.data())) {
                                 ++stats.updated;
-                                stats.advanced_ms += (late_time - (t_camera + now_ahead)) * 1000.0;
+                                stats.advanced_ms += (late_time - base_late_time) * 1000.0;
                                 m = late_m;
                                 p = late;
                                 applied = late;
