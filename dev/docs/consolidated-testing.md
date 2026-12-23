@@ -11,6 +11,7 @@ It is based on `performance-investigation` and carries forward the optional teth
 - **Optional Pascal tether solver:** the original five-pass solver remains the default. The separate three-pass shader is selected only when explicitly requested and when its pipeline compiled successfully. Otherwise the original shader is used.
 - **Presentation diagnostics:** includes `tools/diagnose-presentation.ps1` and the instructions in `dev/docs/presentation-path-investigation.md`. This is diagnostic-only; it does not change the presentation backend.
 - **Split-queue investigation:** documentation only. The prototype runtime changes were withdrawn because of a motion-vector resource-lifetime hazard; no unsafe split-queue implementation is included.
+- **Reflex-inspired fast gather:** an opt-in compact shader for small, pure camera turns. It uses a CPU-inverted screen homography to replace iterative per-pixel search with one projective lookup, and is selected only when masks, UI layers, tethering, movers, frame generation, history fill, and soft-edge handling are unnecessary. All other scenes use the established warp. See dev/docs/reflex2-technique-transfer.md.
 
 ## Command-recording overhead optimization
 
@@ -20,18 +21,18 @@ These changes do not alter shader code, dispatch dimensions, resource transition
 
 ## Runtime controls in the XPAR menu
 
-All three experiments are now controlled from the **Experimental Performance** section of the XPAR/ReShade menu. They can be switched while the game is running; no restart or environment-variable editing is needed. Each choice is saved per game in ReShade's configuration and is off by default.
+All four experiments are now controlled from the **Experimental Performance** section of the XPAR/ReShade menu. They can be switched while the game is running; no restart or environment-variable editing is needed. Each choice is saved per game in ReShade's configuration and is off by default.
 
 - **Faster adaptive present lead:** switches between the established controller (120 matched presents, P99, 0.03 ms maximum upward slew) and the faster experiment (60 matched presents, P95, 0.08 ms maximum upward slew). The downward slew remains unchanged.
 - **Tether span pyramid:** its optional pipelines are prepared when the presenter starts. If they cannot be created, the menu option is returned to off and the established span search remains active.
 - **Fast tether solver (3 passes):** selects the optional three-pass shader, which is compiled during renderer initialization. If its pipeline is unavailable, XPAR switches the option back off and uses the original five-pass solver.
 - **Reflex-style fast gather (small turns):** selects an exact inverse 2D homography for small, depth-independent turns. It automatically falls back unless the scene is a simple pure turn with no mask, tether field, moving-object correction, or history fill.
 
-All three options remain off by default. The former environment-variable switches are no longer needed for these three experiments.
+All four options remain off by default. The former environment-variable switches are no longer needed for these experiments.
 
 ## Suggested first test
 
-Build and run this branch as one package. Start with all three switches unset so the established controller and original tether solver remain in use. Then enable one experiment at a time, without changing builds, to compare its effect. Keep the same game scene, display mode, resolution, refresh rate, and GPU clock behavior for each comparison.
+Build and run this branch as one package. Start with all four switches unset so the established controller and original tether solver remain in use. Then enable one experiment at a time, without changing builds, to compare its effect. Keep the same game scene, display mode, resolution, refresh rate, and GPU clock behavior for each comparison.
 
 For presentation-path diagnosis, follow `dev/docs/presentation-path-investigation.md`. The diagnostic script requires a separately obtained PresentMon executable; it is not needed just to build or run XPAR.
 
