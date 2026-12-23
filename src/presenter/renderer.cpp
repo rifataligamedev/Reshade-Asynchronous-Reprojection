@@ -261,7 +261,8 @@ bool floor_at(int2 p, int k) {
                 // 64): with an estimated camera the nearby floor can miss the camera model while strafing.
                 const float2 screen_px = g * mv_scale * float2(rect.zw);
                 // The camera's turn alone here (its motion at infinite distance).
-                const float4 far = mul(float4(uv.x * 2 - 1, 1 - uv.y * 2, (flags & 16) ? 0.0 : 1.0, 1), clip_to_prev);  // (infinitely far)
+      )FWCHUNK"
+R"FWCHUNK(          const float4 far = mul(float4(uv.x * 2 - 1, 1 - uv.y * 2, (flags & 16) ? 0.0 : 1.0, 1), clip_to_prev);  // (infinitely far)
                 const float2 turn_px = far.w > 0 ? (float2(far.x / far.w * 0.5 + 0.5, 0.5 - far.y / far.w * 0.5) - uv) * float2(rect.zw)
                                                  : float2(0, 0);
                 // Part of the camera rig (flag 2048): what stays on screen because it moves with the camera, not because
@@ -352,7 +353,8 @@ groupshared float4 rs_a[256], rs_b[256];
 
 // The XPAR warp's passes share a second constant block (b1).
 cbuffer W : register(b1) {
-    row_major float4x4 wmat;  // cs_own_warp: the previous frame's clip -> the displayed camera's
+    row_majo)FWCHUNK"
+R"FWCHUNK(r float4x4 wmat;  // cs_own_warp: the previous frame's clip -> the displayed camera's
     float4 wproj;             // the projection's depth terms (a, b, c, e): clip z = vz a + b, clip w = vz c + e
     float4 wh0, wh1;          // (claims made for an earlier refresh of this frame - see ow_claims_uv: the homography from
     float2 wh2;               // this refresh's NDC to theirs, rows h00 h01 h02 h10 / h11 h12 h20 h21 / h22; wh2.y 1 in use;
@@ -461,7 +463,8 @@ RWTexture2D<float> oj_kind_u : register(u0);
     }
     oj_kind_u[id.xy] = k;
 }
-// How much each spot of the screen has stayed in place lately while the camera moved (render px; 0..1, a quarter of the way
+// How much each spot of the screen has stayed in place lately while the camera moved (render p)FWCHUNK"
+R"FWCHUNK(x; 0..1, a quarter of the way
 // towards this frame's verdict every frame the camera moves at least 2 px there; unchanged when it does not). This
 // frame's verdict: on screen under half of what the camera's motion would move it, and held the way the motion analysis
 // holds (near the camera, or carried by the camera's moving, or at the centre an orbit turns around - not an object
@@ -543,7 +546,8 @@ ShareSums share_unpack(uint4 v, out float depth) {
     ShareSums a;
     a.sI = f16tof32(v.x & 0xFFFF); a.II = f16tof32(v.x >> 16);
     a.IX = f16tof32(v.y & 0xFFFF); depth = abs(f16tof32(v.y >> 16));
-    a.sX = f16tof32(v.z & 0xFFFF); a.XX = f16tof32(v.z >> 16);
+   )FWCHUNK"
+R"FWCHUNK( a.sX = f16tof32(v.z & 0xFFFF); a.XX = f16tof32(v.z >> 16);
     a.sT = f16tof32(v.w & 0xFFFF); a.TT = f16tof32(v.w >> 16);
     return a;
 }
@@ -655,7 +659,8 @@ void share_measure_at(uint2 id) {
     const int2 pr = share_sample(id);
     const float4 o = sm_object_t.Load(int3(pr, 0));
     const float raw_d = sm_depth_t.Load(int3(pr, 0));
-    // (nearness from either kind of depth - see cs_analyze - for the bins, what is stored with the sums and the rules; the
+    // (nearness from either kind of depth - see cs_analyze - for the bins, what is stored with the sums and the rule)FWCHUNK"
+R"FWCHUNK(s; the
     // depth as the game has it through the matrix. With standard depth nothing was measured: every share stayed at 1 -
     // Metro 2033 Redux's gun warped as scenery)
     const float d = (flags & 16) ? raw_d : 1.0 - raw_d;
@@ -793,7 +798,8 @@ void share_measure_at(uint2 id) {
     }
     // What the spot is, in the depth's sign: what this frame's analysis finds attached to the camera or moving on its own
     // (o.w; the bands leave it out too), or what it was where this frame can not tell - no turn: everything stands still
-    // against the camera's motion. The spread keeps the two apart (share_kind_w): spread by distance alone, a character took
+    // against the camera's motion. The spread keeps the two apart (share_kind_w): spr)FWCHUNK"
+R"FWCHUNK(ead by distance alone, a character took
     // the floor's share where the floor beside it is at its distance - RE2's orbiting camera, the floor at Claire's distance
     // following 0.23 of the turn: her head against the far wall carried, from the waist down 0.24, torn at the border.
     const bool own = o.w > 0.5 || (!told && was_own > 0.5);
@@ -908,7 +914,8 @@ float share_kept(float r) { return saturate(min(2.0 * (r - 0.1), max(r, 2.0 * r 
     }
     ShareSums a;
     a.sI = sum.x / wsum; a.II = sum.y / wsum; a.IX = sum.z / wsum; a.sX = sum2.x / wsum; a.XX = sum2.y / wsum;
-    a.sT = sum2.z / wsum; a.TT = sum2.w / wsum;
+    a.sT = sum2.z / wsum; a.TT = sum2.w)FWCHUNK"
+R"FWCHUNK( / wsum;
     const float2 spot = share_solve(a, kSharePrior, (flags & 32) != 0);
     float2 band = share_band(d0);
     if (!(flags & 32)) band.y = band.x;
@@ -994,7 +1001,8 @@ RWTexture2D<float> ah_u : register(u0);
     // carried there by the mask's cut no longer - and nothing on the gun: the sleeve slid off the held gun and the scenery
     // showed through the crack, the sleeve went into the background memory as scenery. Not what moves on its own - a person
     // walking past turns with the world. The measured share has the last word: the analysis' attached alone took in the floor
-    // around an orbited character - just past its near-camera distance, up to a third of the screen in the synthetic orbit -
+    // around a)FWCHUNK"
+R"FWCHUNK(n orbited character - just past its near-camera distance, up to a third of the screen in the synthetic orbit -
     // and held it, scenery +6%; the floor follows its band's share, kept near 1. Only with the game's motion vectors: with
     // XPAR's own estimate the character's false edges grew by 5-9%, synthetic)
     // (flag 131072, development: the share it takes - its band's times its own - under the cut, not its own against its band. At
@@ -1076,7 +1084,8 @@ float2 game_px(int2 pr) {
     return all(abs(g) < 1e4) ? g * mv_scale * float2(rect.zw) : float2(0, 0);
 }
 // (...and the part of it the shares sh explain - what the warp moves the spot by: the turn and the camera's movement each by its
-// share (flag 4: the whole motion by one). None where the spot was behind the camera a frame before - the warp moves none there
+// share (flag 4: the whole motion by one). None where the spot was behind the came)FWCHUNK"
+R"FWCHUNK(ra a frame before - the warp moves none there
 // either - and no term whose share is 0: the camera's part can be enormous there)
 // (whether the spot was in front of the camera a frame before: behind it, where it was then means nothing to show it between
 // frames - by its vector, grass a third-person camera backs into went 1000+ px a game frame, Returnal seq_2 2026-11-16)
@@ -1171,7 +1180,8 @@ groupshared uint ou_moving;
 float2 own_up_pixel(uint2 id);
 [numthreads(8, 8, 1)] void cs_own_up(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gi : SV_GroupIndex) {
     if (!(flags & 268435456u)) { if (all(id.xy < rect.zw)) own_up_pixel(id.xy); return; }
-    if (gi == 0) ou_moving = 0;
+    i)FWCHUNK"
+R"FWCHUNK(f (gi == 0) ou_moving = 0;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy < rect.zw)) {
         if (any(abs(own_up_pixel(id.xy)) > 0.009)) InterlockedOr(ou_moving, 1u);
@@ -1359,7 +1369,8 @@ bool oh_none_within(uint3 gid, uint gi, int reach, bool box) {
 }
 // ...and, for the two frames blended (set_objects_between 2, ow_two_frames), where each rendered pixel was in the frame before
 // (cs_to_prev): xy its whole motion to it, rendered px - the camera's by its depth and what the game's vectors have over it;
-// z its nearness (ow_near), w 1 on what moves on its own (cs_own_halo_v's). Kept with the shown frame, and the frame before's
+// z its nearness (ow_near), w 1 on what moves on its own (cs_own_halo_v's). Kept with the shown frame, and the frame)FWCHUNK"
+R"FWCHUNK( before's
 // beside it: a spot is blended with the frame before only where that shows the same surface.
 Texture2D<float4> tp_object_t : register(t0);
 Texture2D<float> tp_depth_t : register(t1);
@@ -1470,7 +1481,8 @@ float2 fit_error(Texture2D<float4> f, float2 cam, float2 uv) {
 }
 Texture2D<float4> tp_fit_t : register(t3);
 Texture2D<float4> tp_share_t : register(t4);  // (the shares - see share_cam_px)
-// (flag 268435456 - set_blend_near_movers, on by default since 2026-11-25: groups with nothing moving on its own within reach - cs_own_up's tiles, t6,
+// (flag 268435456 - set_blend_near_movers, on by default since 2026-11-25: groups with nothing moving on its own within)FWCHUNK"
+R"FWCHUNK( reach - cs_own_up's tiles, t6,
 // groups_x the reach - mix in none of the frame before: the scenery's own small blends, where its vectors and the camera differ
 // a little, left out)
 Texture2D<uint> tp_tiles_t : register(t6);
@@ -1574,7 +1586,8 @@ static const int2 kHoldDirs[8] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -
 // motion cannot tell (dark hair, a black gun stock: RE2 has no motion vectors): held spreads, one cell of half the
 // render grid per pass, into such spots whose distance continues from a held neighbour's (within 15%: the same object -
 // what is seen behind it is farther), never into the floor (it gets nearer evenly down the screen: the ground under the
-// feet). As many passes as a tenth of the held area's size (rect.x passes; the area counted here, read back a few frames
+// feet). As many passes as a tenth of the held area's size (rect.x passes; the area )FWCHUNK"
+R"FWCHUNK(counted here, read back a few frames
 // later). Games with motion vectors never come here: every pixel's motion is known.
 // Cells of 2 * groups_x render px (out_size; groups_x 1: the half grid): x 1 held, 0 not held where the estimate is not
 // trusted somewhere in the cell (growable), -1 not held and trusted; y depth (of the cell's held pixel if any, else its
@@ -1684,7 +1697,8 @@ RWTexture2D<float2> gs_motion_u : register(u0);
 // had (share_pack; a cell per 2x2 rendered pixels):
 // - nothing as near as the pixel (within ~40%, as sm_prev_at) was where the vector says it was - any of the 3x3 cells
 //   around, so a rim pixel finds its own surface: refused;
-// - or another attached pixel, elsewhere, came from that same spot - found one step back along the vector of what is there
+// - or a)FWCHUNK"
+R"FWCHUNK(nother attached pixel, elsewhere, came from that same spot - found one step back along the vector of what is there
 //   now - and fits the nearness that was there better (by 5%: the cells' own error): refused. The casing while the
 //   pistol's slide is open - the port's inside is as near as the casing, within 5-30%.
 // - it was outside the frame, and nothing of it inside (see below): refused. It was not in the picture a frame ago, so there is no earlier place to show it at -
@@ -1783,7 +1797,8 @@ static const float2 kGunDirs[8] = {float2(1, 0), float2(0.70710678, 0.70710678),
         }
         bool any_refused = self_refused;
         [unroll] for (int k = 0; k < 24; ++k) {
-            const float rad = (k < 8 ? 1.0 : k < 16 ? 2.5 : 4.5) * s;
+            const float rad = (k < 8 ? 1.0 :)FWCHUNK"
+R"FWCHUNK( k < 16 ? 2.5 : 4.5) * s;
             f[k] = gs_flag_t.Load(int3(clamp(int2(id.xy) + int2(round(kGunDirs[k & 7] * rad)), lo, hi), 0));
             any_refused = any_refused || f[k] > 0.5;
         }
@@ -1956,7 +1971,8 @@ void hud_count_px(uint2 p, uint2 at, uint n) {
     hud_kind_u[at] = hud_kind_pack(kind, weight);
     uint ignored;
     if (kind == 1) hud_counts_u.InterlockedAdd(0, n, ignored);
-    else if (kind == 2) hud_counts_u.InterlockedAdd(4, n, ignored);
+    else if (kind == 2) hud_c)FWCHUNK"
+R"FWCHUNK(ounts_u.InterlockedAdd(4, n, ignored);
 }
 [numthreads(8, 8, 1)] void cs_hud_count(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint gi : SV_GroupIndex) {
     if (!(flags & 1024)) {
@@ -2076,7 +2092,8 @@ RWTexture2D<unorm float> tiles_u : register(u0);
 [numthreads(8, 8, 1)] void cs_hud_tiles(uint3 id : SV_DispatchThreadID) {
     const uint2 tiles = (out_size + 7) / 8;
     if (any(id.xy >= tiles)) return;
-    const uint step = (flags & 256) ? 2u : 1u;  // (the learned score and the world evidence at half the size - see cs_hud_count)
+    const uint step = (f)FWCHUNK"
+R"FWCHUNK(lags & 256) ? 2u : 1u;  // (the learned score and the world evidence at half the size - see cs_hud_count)
     bool confirmed = false, steady = false;
     [loop] for (uint y = 0; y < 8; ++y)
         [loop] for (uint x = 0; x < 8; ++x) {
@@ -2202,7 +2219,8 @@ groupshared float gate_gs[64];
 [numthreads(8, 8, 1)] void cs_hud_world(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= out_size) || !(flags & 2)) return;
     const float packed = hud_score_u[id.xy];
-    float world = world_part(packed), persist = persist_part(packed);
+    float world = world_part(packed), pe)FWCHUNK"
+R"FWCHUNK(rsist = persist_part(packed);
     const float3 came = hud_came_from(id.xy);
     const float moved = came.z > 0 ? length(came.xy - float2(id.xy)) : 0.0;
     persist = hud_found_t.Load(int3(id.xy, 0)) > 0.5 ? persist + moved : floor(persist * 0.5);
@@ -2313,7 +2331,8 @@ RWTexture2D<float> hl_score_u : register(u0);
 // Flag 1 (the game's own motion vectors this frame): held only where the layer covers half or more (text, icons, a
 // minimap - the mask adds a pixel around: a glyph's soft edge). What it covers faintly - a panel behind text, ~20% in
 // Cyberpunk's quest text - is seen through: moved with the scenery under it (the warp evens out its tint, flag 8388608,
-// ow_faint). Held like the text before 2026-10-20: the scenery under the panels stood still while the rest turned
+// ow_faint). Held)FWCHUNK"
+R"FWCHUNK( like the text before 2026-10-20: the scenery under the panels stood still while the rest turned
 // (synthetic benchmark: 10x the error of plain scenery there; moved: -40%). Not with motion estimated from the picture:
 // the HUD standing still in it threw the estimate off around the panels (synthetic, estimated motion: +21% overall) - only
 // since the estimate leaves out what the layer covers (fl_under_hud, 2026-10-21).
@@ -2408,7 +2427,8 @@ bool hh_differs(uint2 p) {
     const bool matches = hh_counts_u.Load(8) * 2 < out_size.x * out_size.y;
     hud_score_u[id.xy] = matches && hh_differs(id.xy) ? 1.0 : 0.0;
 }
-Texture2D<float4> hh_fill_from_t : register(t0);  // (the fill pass: the HUD-less picture, then the score)
+Texture2D<float4> hh_fill_from_t : register(t0);  /)FWCHUNK"
+R"FWCHUNK(/ (the fill pass: the HUD-less picture, then the score)
 Texture2D<float> hh_score_t : register(t1);
 RWTexture2D<float4> hh_fill_u : register(u0);
 [numthreads(8, 8, 1)] void cs_hudless_fill(uint3 id : SV_DispatchThreadID) {
@@ -2566,7 +2586,8 @@ float3 lu_scene(float3 f, float4 ui, bool lin, bool layer_lin) {
 // through the rendered grid. The HUD - decided per output pixel - stays as it is.
 Texture2D<unorm float> ms_raw_t : register(t0);
 RWTexture2D<unorm float> ms_mask_u : register(u0);
-[numthreads(8, 8, 1)] void cs_mask_smooth(uint3 id : SV_DispatchThreadID) {
+[numthreads(8, 8, 1)] void cs_mask_smooth(uin)FWCHUNK"
+R"FWCHUNK(t3 id : SV_DispatchThreadID) {
     if (any(id.xy >= out_size)) return;
     const float here = ms_raw_t.Load(int3(id.xy, 0));
     if (here > 0.99) { ms_mask_u[id.xy] = here; return; }  // (the HUD)
@@ -2668,7 +2689,8 @@ float rp_follow(int2 p, out float2 rest) { float2 off_cam; return rp_follow(p, r
 // between game frames as the held were (set_held_between, ow_dev 256 and 65536: every pixel, see ow_gun_carried). Nothing is
 // held then: held, the share's 0 moved by all its own motion beside a 0.01 moved by none of it but the camera's share - the
 // lines along Leon's hair and arm in game, seq_21. With the rest a pixel's motion goes on from 0 to 1 without a step; what
-// moves while the camera does not (an enemy walking) is interpolated by it too.
+// moves while the camera does no)FWCHUNK"
+R"FWCHUNK(t (an enemy walking) is interpolated by it too.
 [numthreads(8, 8, 1)] void cs_ref_pick(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= grid)) return;
     float2 rest, off_cam;
@@ -2768,7 +2790,8 @@ float ss_a(int2 p, float2 m, float2 c, int2 q) {
     const int2 p = int2(id.xy);
     if (any(p < int2(rect.xy)) || any(p >= int2(rect.xy + rect.zw))) { ss_a_u[p] = float2(0, 0); return; }
     const float2 m = dv_mv(p), c = dv_cam(p, dv_depth_t.Load(int3(p, 0)));
-    ss_a_u[p] = float2(ss_a(p, m, c, p + int2(1, 0)), ss_a(p, m, c, p + int2(0, 1)));
+    ss_a_u[p)FWCHUNK"
+R"FWCHUNK(] = float2(ss_a(p, m, c, p + int2(1, 0)), ss_a(p, m, c, p + int2(0, 1)));
 }
 // (the raw share, into u0 as a float - see rp_follow)
 RWTexture2D<float2> sr_raw_u : register(u0);
@@ -2880,7 +2903,8 @@ bool ret_out_of_reach(uint2 id, float reaches) {
         [unroll] for (uint y = 0; y < 8; ++y)
             [unroll] for (uint x = 0; x < 8; ++x) {
                 const uint2 p = id.xy * groups_x + uint2(x, y);
-                const bool inside = x < groups_x && y < groups_x && all(p < rect.zw);
+                const bool )FWCHUNK"
+R"FWCHUNK(inside = x < groups_x && y < groups_x && all(p < rect.zw);
                 const int2 pr = int2(rect.xy + min(p, rect.zw - 1));
                 const float4 o = rc_object_t.Load(int3(pr, 0));
                 const float2 uv = (float2(p) + 0.5) / float2(rect.zw);
@@ -2992,7 +3016,8 @@ groupshared uint ra_any;
     }
 }
 // The two passes over the whole screen (cs_ret_align, cs_ret_layer) only while a sight's window has been seen in the last 3
-// game frames (the layer's two textures take turns: both written once more with nothing in them, then left so): their
+// game frames (the layer's two textures take turns: b)FWCHUNK"
+R"FWCHUNK(oth written once more with nothing in them, then left so): their
 // dispatches (u0, at 0 and 16) from the window cells cs_ret_enclose counted (u1 at kRetTrackN + 3; + 4: the frames
 // seen, a bit each). flags 4: run them anyway (just switched on - the textures may hold an old layer). At 28: this frame's
 // window cells, for the CPU (see ret_seen_bits_).
@@ -3194,7 +3219,8 @@ RWTexture2D<unorm float> ramp_u : register(u0);
 // No-warp mask (output resolution, R8): HUD (score, widened by 1 px for anti-aliased edges) and
 // camera-attached pixels (widened by 1 render px, see cs_attached). A second one for the XPAR warp (u1):
 // 1 held; elsewhere 0.9 * (1 - the share of the warp's motion applied there) - with the stretch (flag
-// 128, t3 the distance share from cs_ramp) less and less towards the character/weapon, otherwise all.
+// 128, t3 the distance share from cs_ramp) less and less towards )FWCHUNK"
+R"FWCHUNK(the character/weapon, otherwise all.
 Texture2D<float> mask_score_t : register(t0);
 Texture2D<float> mask_attached_t : register(t1);
 Texture2D<float> mask_world_t : register(t2);  // combined HUD detection (flag 64): see cs_hud_world
@@ -3295,7 +3321,8 @@ bool mask_group_plain(uint3 gid, uint gi) {
 [numthreads(8, 8, 1)] void cs_mask(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex, uint3 gid : SV_GroupID) {
     bool plain = false;
     if ((flags & 268435456u) && (flags & 512) && (flags & 1024)) plain = mask_group_plain(gid, gi);
-    // Whether the HUD is kept at each pixel of the group and its 1 px border, worked out once per pixel
+    // Whether the HUD is kept at each pixel of the group and its 1 p)FWCHUNK"
+R"FWCHUNK(x border, worked out once per pixel
     // (positions clamped to the screen, as the 3x3 test below reads them).
     if (flags & 4) {
         for (uint k = gi; k < 100; k += 64) {
@@ -3391,7 +3418,8 @@ bool mask_group_plain(uint3 gid, uint gi) {
 //  - highlights washing out towards grey/white (filmic and ACES-style tone mappers): per brightness
 //    level, how far the colour moves towards that level's grey - only in bright levels, where it
 //    happens; in dark ones HUD over dark scenery would teach it the HUD;
-//  - a smooth affine colour correction per 128 px tile (vignette, damage tint, bloom).
+//  - a smooth affine colour correction per 128 px tile (vignette, da)FWCHUNK"
+R"FWCHUNK(mage tint, bloom).
 // Fits sample every fourth pixel (kStride; every eighth tried 2026-11-07: too few samples on a small washed-out highlight, taken
 // for HUD - pipeline test N); each is fitted first from every pixel, then again without the pixels the previous stage missed
 // (the HUD must not bend them).
@@ -3502,7 +3530,8 @@ float filled_mean(uint acc, uint stride, uint b) {
     return h > l ? lerp(vl, vh, float(int(b) - l) / float(h - l)) : vl;
 }
 [numthreads(64, 3, 1)] void cs_scene_finish(uint3 id : SV_DispatchThreadID) {
-    const uint b = id.x, c = id.y;
+    const uin)FWCHUNK"
+R"FWCHUNK(t b = id.x, c = id.y;
     const float v = filled_mean(kCurveAcc / 4 + (rect.y * 3 + c) * kBins * 2, 2, b);
     sc_fit_u.Store(kMeanBase + ((rect.y * 3 + c) * kBins + b) * 4, asuint(v));
 }
@@ -3626,7 +3655,8 @@ void sh_load(uint2 origin, uint gi) {
     const float2 t0 = (float2(origin) + 0.5) / float(kTile) - 0.5;
     const int2 fl0 = int2(floor(t0));
     if (gi < 24) {  // corner k, channel c, a or b
-        const uint k = gi / 6, c = (gi % 6) / 2, ab = gi & 1;
+        const ui)FWCHUNK"
+R"FWCHUNK(nt k = gi / 6, c = (gi % 6) / 2, ab = gi & 1;
         const int2 q = clamp(fl0 + int2(k & 1, k >> 1), int2(0, 0), int2(grid) - 1);
         sh_tile[gi] = asfloat(sc_fit_u.Load(kTileBase + ((1 * kMaxTiles + uint(q.y) * grid.x + uint(q.x)) * 3) * 8 + c * 8 + ab * 4));
     }
@@ -3788,7 +3818,8 @@ bool ow_tether_quiet(float2 src) {
     const int2 hs = int2((rect.zw + uint(b) - 1) / uint(b));
     const int2 bl = clamp(int2(floor(src * float2(rect.zw) / b - 0.5)), int2(0, 0), hs - 1);
     const int2 tl = bl / 8, th = min(bl + 1, hs - 1) / 8;  // (the four blocks tether_field_with takes - their tiles)
-    // (FXC reads every operand of && anyway: four loads, the same tile mostly)
+    // (FXC reads every operand of && anywa)FWCHUNK"
+R"FWCHUNK(y: four loads, the same tile mostly)
     const float m = max(max(ow_span_t.Load(int3(tl, 0)), ow_span_t.Load(int3(th.x, tl.y, 0))),
                         max(ow_span_t.Load(int3(tl.x, th.y, 0)), ow_span_t.Load(int3(th, 0))));
     return m < 0.5;  // (as cs_tether_step's skip)
@@ -3889,7 +3920,8 @@ bool ow_from_memory_behind(float2 s, float far_near, out float4 c) {
         return true;
     }
     uint mw, mh;
-    ow_mem_t.GetDimensions(mw, mh);
+    ow_m)FWCHUNK"
+R"FWCHUNK(em_t.GetDimensions(mw, mh);
     const float4 v = ow_mem_t.Load(int3(min(uint2(mu * float2(mw, mh)), uint2(mw, mh) - 1), 0));
     if (v.a < 1.0 || v.a >= kMemForget) return false;
     c = float4(v.rgb, 1);
@@ -4007,7 +4039,8 @@ bool ow_moves_on(float2 s) {
 // one before it - t21 its picture, t23 its cs_to_prev; t22 the shown frame's. c: the shown frame's colour at src, where the
 // search for uv ended.
 // - Something of the shown frame lands on uv (the search's end lands within half an output pixel of it): that spot in the
-//   frame before, along its own motion; where that shows the same surface - its nearness within 6 steps, moving on its own or
+//   frame before, along its own motion; where that shows the same surface - its nearness within 6 steps, movi)FWCHUNK"
+R"FWCHUNK(ng on its own or
 //   not as here, not the HUD - the two blended by how far back the moment shown lies (-wproj.w: 1 the frame before, 0 this
 //   one). Shading and whatever has no usable motion fade from one frame to the next instead of stepping.
 // - Nothing lands there, and the shown frame has a mover at uv: the strip the mover leaves when shown part of a frame back.
@@ -4100,7 +4133,8 @@ float4 ow_two_frames(float4 c, float2 uv, float2 src) {
     if (dbg) return lerp(ow_prevc_t.SampleLevel(ow_linear, q, 0), float4(1, 0, 0, 1), 0.6);
     return ow_prevc_t.SampleLevel(ow_linear, q, 0);
 }
-// (ow_dev 256 - set_held_between: what is attached to the camera where it was alpha game frames before the shown frame - the
+// (ow_dev 256 - set_held_between: what is attached to the came)FWCHUNK"
+R"FWCHUNK(ra where it was alpha game frames before the shown frame - the
 // moment the camera's position is shown for - each rendered pixel along its own motion to the previous frame, t18
 // (cs_gun_motion: none where not attached). The HUD stays.)
 Texture2D<float2> ow_gun_t : register(t18);
@@ -4203,7 +4237,8 @@ uint ow_beside_held(int2 r) {
     return held_by ? 18 : 0;  // (16 too: a character's own part - see cs_warp_claim)
 }
 // A spot the scenery's surface (nearness nk) is stretched onto - the steps' end - whose rendered pixel is clearly nearer than
-// that surface (> 6 nearness steps), or a held outline (0.95): not taken. The steps over a surface accept a spot with any of
+// that surface (> 6 nearness steps), or a held outline (0.95): not taken. The steps over a surface accept)FWCHUNK"
+R"FWCHUNK( a spot with any of
 // the four rendered pixels around on it (ow_on_surface: a near object's anti-aliased edge goes with it), so the scenery a
 // turn uncovers beside a character took its colour from the character's own edge - a bright line at the strip's far side,
 // moving with the scenery, opposite to the camera (Enshrouded captures 5-6: paths 7 and 1, 0.25-0.30 against 0.09). The
@@ -4369,7 +4404,8 @@ float2 tether_target(uint2 p, out bool held) {
         // distance of the scenery behind the glass, not moving with it)
         const float mo = ow_mask_t.Load(int3(min(uint2(s * float2(out_size)), out_size - 1), 0)).x;
         if (mo > 0.955 && mo < 0.97) l = s;
-        if (held) l = s;  // (a generated image's weapon: see tether_gen_held)
+        if (held) l = s;  // (a generat)FWCHUNK"
+R"FWCHUNK(ed image's weapon: see tether_gen_held)
     }
     return (l - s) * float2(rect.zw);
 }
@@ -4477,7 +4513,8 @@ uint2 tether_reach_set(uint2 r, int k, uint v) {
 [numthreads(8, 8, 1)] void cs_tether_reach0(uint3 id : SV_DispatchThreadID) {
     const int2 hs = int2(tether_blocks());
     if (any(int2(id.xy) >= hs)) return;
-    const float n = asfloat(tt_pick_t.Load(int3(id.xy, 0)).y);
+    const float n = asfloat(tt_pick)FWCHUNK"
+R"FWCHUNK(_t.Load(int3(id.xy, 0)).y);
     uint2 r = 0;
     [unroll] for (int k = 0; k < 8; ++k) {
         const int2 q = int2(id.xy) + kRetDirs[k];
@@ -4578,7 +4615,8 @@ groupshared float tn_max[64];
         const float2 ap = tt_tb_t.Load(int3(p, 0));
         [unroll] for (int k = 0; k < 8; ++k) {
             const int2 q = p + kRetDirs[k];
-            if (any(q < 0) || any(q >= hs)) continue;
+            )FWCHUNK"
+R"FWCHUNK(if (any(q < 0) || any(q >= hs)) continue;
             const float len = length(float2(kRetDirs[k]));
             if (abs(tt_half_t.Load(int3(q, 0)).z - z) <= 6.0 * len) continue;  // (one surface: nothing torn at the start)
             const float2 n = float2(kRetDirs[k]) / len, t = float2(-n.y, n.x);
@@ -4684,7 +4722,8 @@ float tether_limit_at(int2 p, bool have_span, float detail) {
 static const int kTfOut = 16, kTfHalo = 6, kTfSide = kTfOut + 2 * kTfHalo;
 groupshared float2 tf_a[kTfSide * kTfSide];
 groupshared float2 tf_b[kTfSide * kTfSide];
-groupshared float tf_z[kTfSide * kTfSide];  // (the nearness: no pass changes it)
+groupshared float tf_z[kTfSide * kTfSide])FWCHUNK"
+R"FWCHUNK(;  // (the nearness: no pass changes it)
 groupshared float2 tf_t[kTfSide * kTfSide];  // (the displacement asked for - see tether_pull)
 [numthreads(16, 16, 1)] void cs_tether_fine(uint3 gid : SV_GroupID, uint3 gt : SV_GroupThreadID, uint gi : SV_GroupIndex) {
     const int2 hs = int2(tether_blocks());
@@ -4797,7 +4836,8 @@ groupshared float2 tff_t[kTfFastSide * kTfFastSide];
             tp_lim = tether_limit_at(p, (int(abs(alpha) + 0.5) & 16384) != 0, det);
             [unroll] for (int k = 0; k < 8; ++k) {
                 const int2 q = p + kRetDirs[k] * step;
-                if (any(q < 0) || any(q >= hs)) continue;
+             )FWCHUNK"
+R"FWCHUNK(   if (any(q < 0) || any(q >= hs)) continue;
                 const int2 lq = l + kRetDirs[k] * step;
                 const uint j = uint(lq.x + lq.y * kTfFastSide);
                 // (one surface - see tether_pull: through the block between at step 2; at step 1 that is the block itself)
@@ -4956,7 +4996,8 @@ static uint ow_why = 0;
 // (ow_dev 16384: the front layer first - taken where its surface lies clearly behind what covers the gap, cover_n: the
 // nearest claim around - near_n - or for a wider gap the nearest surface the ring met around it (ow_ring). That is what
 // would be seen there: the nearest scenery behind the cover. Otherwise the back layer, as before - the front's surface
-// the cover itself, or something in front of it)
+// the cover itself, or something in front of )FWCHUNK"
+R"FWCHUNK(it)
 bool ow_mem_front(float2 uv, float cover_n) {
     // (ow_dev 32768 - set_mem_last: the layer is the frame before, seen a moment ago: wanted with no cover around too)
     if (!(ow_dev() & 16384u) || (cover_n > 1e8 && !(ow_dev() & 32768u))) return false;
@@ -5071,7 +5112,8 @@ float2 ow_behind(float2 uv, int2 p, float far_near) {
 // shown there - the nearest surface that reaches it. None: uncovered here (hole: ow_behind from the farthest), or no
 // claims around at all (false).
 static bool ow_first = false;  // (ow_claimed: the nearest claim around was the one taken)
-static float ow_src_near = 0;  // (ow_claimed: the nearness of the claim the warp took)
+static flo)FWCHUNK"
+R"FWCHUNK(at ow_src_near = 0;  // (ow_claimed: the nearness of the claim the warp took)
 static float ow_hole_near = 1e9;  // (ow_claimed, a hole: the nearest claim around's nearness - see ow_mem_fill)
 // Where the claims for uv are: with claims made for an earlier refresh of the same game frame (wh2.y, see own_warp's
 // claims_reuse_), where uv's spot was for that refresh's camera - between two refreshes the camera mostly turns, which
@@ -5161,7 +5203,8 @@ bool ow_claimed(float2 uv, out float2 src, out bool hole) {
 // or all 4 axes in a pure turn) within 64 rendered px - or where the frame has the near thing at uv itself (the depth
 // there is the near surface's: its own outline, a gap at its edge). Otherwise as before: the nearest claimant's surface if
 // it reaches uv (stretched), else the scenery behind from the farthest.
-static float ow_ring_far = -1e9;  // (the farthest claim the ring met first - see ow_mem_fill's far_n)
+static float ow_ring_far = -1e9;  // (the farthest claim the ring met fir)FWCHUNK"
+R"FWCHUNK(st - see ow_mem_fill's far_n)
 static float ow_ring_near = 1e9;  // (...and the nearest - see ow_mem_front's cover_n)
 bool ow_ring(float2 uv, out float2 src) {
     src = uv;
@@ -5268,7 +5311,8 @@ bool ow_find(float2 uv, out float2 src) {
         bool hole;
         if (ow_claimed(uv, src, hole)) {
             if (!hole) { ow_plain = ow_first; return true; }
-            // (the continuous warp: a spot no claim reaches lies inside a stretch - the field is continuous there, so the
+            // (the continuous warp: a sp)FWCHUNK"
+R"FWCHUNK(ot no claim reaches lies inside a stretch - the field is continuous there, so the
             // search's own steps over it land on the stretched scenery; nothing from the memory or another surface)
             if (ow_tether_found) { ow_hidden = false; ow_path = 3; return true; }  // (see ow_claimed)
             if (!ow_hidden && ow_mem_fill(uv, ow_hole_near, false, ow_src_near)) { ow_path = 4; return true; }  // (ow_src_near: the farthest claim around)
@@ -5359,7 +5403,8 @@ bool ow_tether_outline(float2 src) {
         [branch] if (ow_near(ow_depth(q)) > fn + 6.0) {
             if (!movers) { near = true; break; }
             const float3 fq = ow_forward(q);
-            if (fq.z <= 1e-6 || any(abs((ow_lands_raw(q, fq) - q - own) * float2(rect.zw)) > 1.0)) { near = true; break; }
+            if (fq.z <= 1e-6 || any(abs((ow_lands_raw(q, fq) - q - own) * float2(rect.zw)) > 1.)FWCHUNK"
+R"FWCHUNK(0)) { near = true; break; }
         }
     }
     return near;
@@ -5530,7 +5575,8 @@ float4 ow_scene_from(uint2 id, float2 uv, float2 src, bool valid) {
                             if (abs(ow_near(ow_depth(q)) - far_n) > 6.0) continue;  // (not the far surface)
                             const float3 fq = ow_forward(q);
                             if (fq.z <= 1e-6) break;
-                            if (all(abs(ow_tether_t.SampleLevel(ow_linear, q, 0) - (ow_lands_raw(q, fq) - q) * rpx) <= 1.0)) { src = q; break; }
+                            if (all(abs(ow_tether_t.Sampl)FWCHUNK"
+R"FWCHUNK(eLevel(ow_linear, q, 0) - (ow_lands_raw(q, fq) - q) * rpx) <= 1.0)) { src = q; break; }
                         }
                     }
                 }
@@ -5636,7 +5682,8 @@ int3 ow_gun_from(uint2 p, out bool moved) {
 float3 ow_slin(float3 c) { const float3 m = abs(c); return sign(c) * (m <= 0.04045 ? m / 12.92 : pow((m + 0.055) / 1.055, 2.4)); }
 float3 ow_senc(float3 c) { const float3 m = abs(c); return sign(c) * (m <= 0.0031308 ? m * 12.92 : 1.055 * pow(m, 1.0 / 2.4) - 0.055); }
 // The HUD layer at an output pixel - read only in a tile with anything in it (ow_dev 16: the tiles at t10, cs_ui_tiles): an
-// empty layer leaves the picture as it is (ow_over)
+// )FWCHUNK"
+R"FWCHUNK(empty layer leaves the picture as it is (ow_over)
 float4 ow_ui_at(int3 p) {
     if ((ow_dev() & 16u) && ow_out_tiles_t.Load(int3(p.xy / 8, 0)) == 0) return float4(0, 0, 0, 0);
     return ow_ui_t.Load(p);
@@ -5760,7 +5807,8 @@ void ow_finish(uint2 pid, float2 uv, float2 src, bool valid) {
     const float2 uv = (float2(id.xy) + 0.5) / float2(out_size);
     float2 src;
     ow_hidden = false;
-    ow_path = 0;
+    )FWCHUNK"
+R"FWCHUNK(ow_path = 0;
     ow_why = 0;
     const bool valid = ow_find(uv, src);
     ow_finish(id.xy, uv, src, valid);
@@ -5870,7 +5918,8 @@ bool ow_seek_search(float2 uv, out float2 src) {
     if ((flags & 65536) && wproj.w < 0) src -= ow_between_guess(uv);
     const bool safe = (ow_dev() & 262144u) != 0;
     // (mv_scale - unused by the warp otherwise: x the miss it stops at, output px - 0: 0.25; y at most so many steps - 0: all)
-    const int steps = min((flags & 128) ? 12 : 6, mv_scale.y > 0.5 ? int(mv_scale.y + 0.5) : 99);
+    const int steps)FWCHUNK"
+R"FWCHUNK( = min((flags & 128) ? 12 : 6, mv_scale.y > 0.5 ? int(mv_scale.y + 0.5) : 99);
     const float tol = mv_scale.x > 0.0 ? mv_scale.x : 0.25;
     [loop] for (int it = 0; it < steps; ++it) {
         if (!(safe && all(src >= -1.0) && all(src <= 2.0))) { const float3 f = ow_forward(src); if (f.z <= 1e-6) return false; }
@@ -5978,7 +6027,8 @@ groupshared uint os_rest[8 * 8];
 [numthreads(16, 16, 1)] void cs_own_warp_seek(uint3 id : SV_DispatchThreadID, uint3 gt : SV_GroupThreadID) {
     const uint bi = (gt.y >> 1) * 8 + (gt.x >> 1), k = (gt.x & 1) | ((gt.y & 1) << 1);
     if (k == 0) os_rest[bi] = 0;
-    GroupMemoryBarrierWithGroupSync();
+    GroupMemoryBarrierWithGroupSyn)FWCHUNK"
+R"FWCHUNK(c();
     const uint2 p = id.xy;
     if (all(p < out_size) && !ow_seek(p)) InterlockedOr(os_rest[bi], 1u << k);
     GroupMemoryBarrierWithGroupSync();
@@ -6155,7 +6205,8 @@ bool mv_beside_nearer(int2 r, int2 base, float here) {
     if (flags & 16384) {
         const float k = mem_kind(s);
         if (scenery && mem_static_held(s)) { mv_u[id.xy] = vz + 2.0; return; }
-        if ((k > 0.5 && k < 1.5) || (k > 1.5 && k < 2.1)) { mv_u[id.xy] = -2.0 - vz; return; }
+        if ((k > )FWCHUNK"
+R"FWCHUNK(0.5 && k < 1.5) || (k > 1.5 && k < 2.1)) { mv_u[id.xy] = -2.0 - vz; return; }
     }
     mv_u[id.xy] = scenery ? vz : -1.0;
 }
@@ -6263,7 +6314,8 @@ bool mem_carry(float2 s, float far, out float4 prev, out float d, out float2 off
         // cs_layer_unblend: into the memory within range. Its 8-bit layer's rounding, grown under faint panels, carried and
         // shown again behind the gun: behind false edges +11% at 30 fps, the synthetic colour scenes)
         float3 seen_now = mem_frame_t.SampleLevel(ow_linear, s, 0).rgb;
-        if (flags & 2048) seen_now = (flags & 32768) ? max(seen_now, 0.0) : saturate(seen_now);
+        if (flags & 2048) seen_now = (flags & 32768) ? max(seen_now, 0.0) : satur)FWCHUNK"
+R"FWCHUNK(ate(seen_now);
         mem_u[id.xy] = keep ? kept : float4(seen_now, 0);
         memz_u[id.xy] = float2(keep ? kz : vz, mem_pack(keep ? koff : float2(0, 0)));
         return;
@@ -6382,7 +6434,8 @@ uint2 fl_size(uint k) { return max(grid >> k, uint2(1, 1)); }
 uint2 fl_origin(uint k) {
     if (k == 0) return uint2(0, 0);
     uint y = 0;
-    for (uint j = 1; j < k; ++j) y += fl_size(j).y;
+    for (uint j = 1; j <)FWCHUNK"
+R"FWCHUNK( k; ++j) y += fl_size(j).y;
     return uint2(grid.x, y);
 }
 float2 fl_atlas() { return float2(grid.x + fl_size(1).x, grid.y); }
@@ -6501,7 +6554,8 @@ groupshared int fs_at[64];
     const int2 p = int2(gid.xy);  // (one group per pixel of the level: always inside it)
     float c[25];
     [unroll] for (int j = 0; j < 25; ++j)
-        c[j] = fl_feat_t.Load(int3(o + clamp(p + int2(j % 5 - 2, j / 5 - 2), int2(0, 0), size - 1), 0)).x;
+        c[j] = fl_feat_t.)FWCHUNK"
+R"FWCHUNK(Load(int3(o + clamp(p + int2(j % 5 - 2, j / 5 - 2), int2(0, 0), size - 1), 0)).x;
     const int reach = int(rect.z), side = 2 * reach + 1;
     float best = 1e9;
     int at = 0x7fffffff;
@@ -6622,7 +6676,8 @@ groupshared int fs_at[64];
         if (whole.z > 0) {
             const float2 from = float2(id.xy) + 0.5 + whole.xy / whole.z;
             if (any(from < 0.0) || any(from > float2(size))) r.z = 0;
-        }
+     )FWCHUNK"
+R"FWCHUNK(   }
     } else {
         r = fl_flow_t.Load(int3(o + int2(id.xy), 0));
         if (r.z <= 0) {
@@ -6790,7 +6845,8 @@ groupshared uint sc_gs_n[256], sc_gs_a[256], sc_gs_r, sc_gs_att, sc_gs_scen, sc_
         if (state < 0.5 && 2 * sc_gs_inf >= r && 4 * sc_gs_scen >= 3 * sc_gs_inf) state = -1;
     }
     const float label = state > 0.5 ? float(gid.y * out_size.x + gid.x + 1) + (sc_gs_att * 4 >= 3 * r ? 0.0 : kStenCarried) : 0.0;
-    sc_out_u[gid.xy] = state > -0.5 ? float4(state, asfloat(sc_gs_near), asfloat(sc_gs_far), label) : float4(-1, 0, 0, 0);
+    sc_out_u[gid.xy] = state > -0.5 ? float4(state, asfloat(sc_gs_near), asfloat(sc_gs_far), label) : float4)FWCHUNK"
+R"FWCHUNK((-1, 0, 0, 0);
 }
 // One step of the player's cells spreading over the marked ones next to them at their distance: where their distances meet (within 15%: a
 // gap in depth - an enemy in front of or behind the player - stops it). Ranges, not the nearest points: a back seen at a slant close to
@@ -6900,7 +6956,8 @@ groupshared uint sf_gs_near;
     if (any(id.xy >= grid)) return;
     float e = 0;
     if (sf_gs_near && sc_prev_t.Load(int3(id.xy, 0)) < 0.5) {
-        const float2 shift = (flags & 1) ? sc_motion_t.Load(int3(min(id.xy, mv_size - 1), 0)) * mv_scale * float2(grid) : float2(0, 0);
+        const float2 shift = (flags & 1) ? sc_motion_t.Load(int3(min(id)FWCHUNK"
+R"FWCHUNK(.xy, mv_size - 1), 0)) * mv_scale * float2(grid) : float2(0, 0);
         if (length(shift) >= 1.0) {
             float stay = 0, scenery = 0;
             [unroll] for (int y = -1; y <= 1; ++y)
@@ -7023,7 +7080,8 @@ bool sc_floor(int2 p) {
 // What the game leaves unmarked on its characters (Requiem: hair) grows from the player's pixels, on a half grid (x: 1 the player's, 0 may
 // join, -1 not; y its view distance): a pixel may join when it is not marked (another character's are not grown into), not floor, and
 // the analysis finds it attached or it was the player's last frame (along the motion vectors) - the wall the player leans on does
-// neither. sc_prev_t: last frame's mask; sc_motion_t, sc_c_t: the cells.
+// neither. sc_prev_t: last frame's mask; sc_mot)FWCHUNK"
+R"FWCHUNK(ion_t, sc_c_t: the cells.
 [numthreads(8, 8, 1)] void cs_sten_grow_init(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= out_size)) return;
     const int2 p = int2(id.xy) * 2;
