@@ -330,21 +330,38 @@ int main() {
             frames.push_back(make({turn(bench_rng) * 0.5, turn(bench_rng), 0}, fov, 0.10, bench_rng,
                                   {turn(bench_rng), 0, turn(bench_rng)}, 0, 80, 45));
         LARGE_INTEGER f0, a, b; QueryPerformanceFrequency(&f0);
-        std::vector<double> batches;
-        for (int repeat = 0; repeat < 5; ++repeat) {
+        auto current_thread_cpu_ms = []() {
+            FILETIME created{}, exited{}, kernel{}, user{};
+            if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return -1.0;
+            ULARGE_INTEGER k{}, u{};
+            k.LowPart = kernel.dwLowDateTime; k.HighPart = kernel.dwHighDateTime;
+            u.LowPart = user.dwLowDateTime; u.HighPart = user.dwHighDateTime;
+            return double(k.QuadPart + u.QuadPart) / 10000.0;
+        };
+        std::vector<double> batches, cpu_batches;
+        for (int repeat = 0; repeat < 7; ++repeat) {
             CameraEstimator bench;
             for (int i = 0; i < 80; ++i) bench.update(frames[i], kW, kH, game);
             if (repeat == 0)
                 EXPECT(bench.fov_locked(), "benchmark warm-up completes FOV learning before timing");
+            const double cpu_start = current_thread_cpu_ms();
             QueryPerformanceCounter(&a);
             for (int i = 80; i < 130; ++i) bench.update(frames[i], kW, kH, game);
             QueryPerformanceCounter(&b);
+            const double cpu_end = current_thread_cpu_ms();
             batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 50.0);
+            if (cpu_start >= 0 && cpu_end >= cpu_start)
+                cpu_batches.push_back((cpu_end - cpu_start) / 50.0);
         }
         std::sort(batches.begin(), batches.end());
+        std::sort(cpu_batches.begin(), cpu_batches.end());
         const double ms = batches[batches.size() / 2];
-        std::printf("estimator CPU: median %.3f ms per game frame (range %.3f-%.3f across %zu batches)\n",
+        const double cpu_ms = cpu_batches.empty() ? -1.0 : cpu_batches[cpu_batches.size() / 2];
+        std::printf("estimator wall time: median %.3f ms/frame (range %.3f-%.3f across %zu batches)\\n",
                     ms, batches.front(), batches.back(), batches.size());
+        if (cpu_ms >= 0)
+            std::printf("estimator thread CPU time: median %.3f ms/frame (range %.3f-%.3f across %zu batches)\\n",
+                        cpu_ms, cpu_batches.front(), cpu_batches.back(), cpu_batches.size());
         // Diagnostic breakdown on the same steady-state sample set. Informational only:
         // the end-to-end update benchmark above remains the performance gate.
         std::vector<MotionSample> valid, distant;
