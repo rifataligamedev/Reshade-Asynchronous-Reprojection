@@ -7874,6 +7874,16 @@ bool Renderer::init(const LUID& adapter_luid, HWND window, std::uint32_t width, 
         b.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; b.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; b.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;  // (typed null view: read only once set - see own_warp)
         b.Buffer.NumElements = 5;
         for (UINT tb = 0; tb < kWTables; ++tb) device_->CreateShaderResourceView(nullptr, &b, cpu(note_desc(kWSrv(tb) + 25, nullptr)));
+        // t6 is the compact gather's StructuredBuffer<float4>. Keep a valid typed-null
+        // descriptor in every warp table; w_dispatch replaces it only for the gather PSO.
+        D3D12_SHADER_RESOURCE_VIEW_DESC gather_null{};
+        gather_null.Format = DXGI_FORMAT_UNKNOWN;
+        gather_null.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        gather_null.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        gather_null.Buffer.NumElements = 1;
+        gather_null.Buffer.StructureByteStride = 16;
+        for (UINT tb = 0; tb < kWTables; ++tb)
+            device_->CreateShaderResourceView(nullptr, &gather_null, cpu(note_desc(kWSrv(tb) + 6, nullptr)));
     }
     swap_format_ = swapchain_format(game_format);
     if (!create_pipelines(error)) return false;
