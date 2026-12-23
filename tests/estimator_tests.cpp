@@ -256,17 +256,24 @@ int main() {
     // CPU cost per game frame (the presenter runs this on every new frame): 80x45 samples (the presenter's
     // grid), 10% outliers, turning and moving.
     {
-        // Measure steady-state work over several independent batches. A single short wall-clock
-        // sample is too sensitive to scheduler preemption on shared Windows CI runners.
+        // Keep benchmark input generation independent from the correctness tests' RNG. The
+        // estimator must finish learning its FOV before timing: calibration is a startup cost,
+        // not the steady-state cost paid on every game frame.
+        std::mt19937 bench_rng(0x584152);
         std::vector<std::vector<MotionSample>> frames;
-        for (int i = 0; i < 60; ++i) frames.push_back(make({turn(rng) * 0.5, turn(rng), 0}, fov, 0.10, rng, {turn(rng), 0, turn(rng)}, 0, 80, 45));
+        frames.reserve(130);
+        for (int i = 0; i < 130; ++i)
+            frames.push_back(make({turn(bench_rng) * 0.5, turn(bench_rng), 0}, fov, 0.10, bench_rng,
+                                  {turn(bench_rng), 0, turn(bench_rng)}, 0, 80, 45));
         LARGE_INTEGER f0, a, b; QueryPerformanceFrequency(&f0);
         std::vector<double> batches;
         for (int repeat = 0; repeat < 5; ++repeat) {
             CameraEstimator bench;
-            for (int i = 0; i < 10; ++i) bench.update(frames[i], kW, kH, game);  // warm up allocation and FOV learning
+            for (int i = 0; i < 80; ++i) bench.update(frames[i], kW, kH, game);
+            if (repeat == 0)
+                EXPECT(bench.fov_locked(), "benchmark warm-up completes FOV learning before timing");
             QueryPerformanceCounter(&a);
-            for (int i = 10; i < 60; ++i) bench.update(frames[i], kW, kH, game);
+            for (int i = 80; i < 130; ++i) bench.update(frames[i], kW, kH, game);
             QueryPerformanceCounter(&b);
             batches.push_back(double(b.QuadPart - a.QuadPart) * 1000.0 / double(f0.QuadPart) / 50.0);
         }
