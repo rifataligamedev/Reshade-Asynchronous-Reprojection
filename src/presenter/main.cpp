@@ -3041,6 +3041,8 @@ void render_thread() {
                             Mat4 late_m = clip_source_to_target(projection, view_matrix(source_basis, origin, z_sign),
                                                                  view_matrix(late.camera, origin, z_sign));
                             if (renderer.update_reflex_gather_matrix(late_m.data())) {
+                                static bool logged_reflex_late = false;
+                                if (!logged_reflex_late) { logf("XPAR: Reflex-style late camera sample updated the current warp matrix"); logged_reflex_late = true; }
                                 m = late_m;
                                 p = late;
                                 applied = late;
