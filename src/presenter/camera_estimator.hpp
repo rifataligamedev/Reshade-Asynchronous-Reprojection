@@ -38,7 +38,6 @@ public:
     };
     using V3 = std::array<double, 3>;
     using M3 = std::array<V3, 3>;  // rows
-    struct FitSample { double x, y; const MotionSample* source; };
 
     // Rotation (current camera -> previous camera, camera coords x right, y up, z forward) that best
     // explains the samples' motion for focal lengths f (current) and fp (previous, 0: same). Returns
@@ -119,41 +118,32 @@ public:
     // prior, prior_weight: a move to stay close to where the picture cannot tell (see update: estimated
     // motion vectors), weighted at prior_weight of the average weight the samples give the move.
     static double fit_motion(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, V3& T, double fp = 0,
-                             const V3* prior = nullptr, double prior_weight = 0, int max_iterations = 5,
-                             std::vector<FitSample>* sample_scratch = nullptr) {
+                             const V3* prior = nullptr, double prior_weight = 0, int max_iterations = 5) {
         if (fp <= 0) fp = f;
-        // These values are constant throughout the fit. Prepare them once and reuse caller-owned
-        // capacity when available, avoiding both repeated coordinate divisions and per-fit allocation.
-        std::vector<FitSample> local_samples;
-        auto& samples = sample_scratch ? *sample_scratch : local_samples;
-        samples.clear();
-        samples.reserve(s.size());
-        for (const auto& p : s) {
-            if (p.valid < 0.5f) continue;
-            samples.push_back({(p.x - w * 0.5) / f, -(p.y - h * 0.5) / f, &p});
-        }
         // Gauss-Newton with the exact Jacobian (one projection per sample and iteration). The rotation is
         // updated multiplicatively: R <- exp(delta) R, for which d(R c)/d(delta) = -[R c]x.
         M3 R = rotation(omega);
-        const int used = static_cast<int>(samples.size());
+        int used = 0;
         auto evaluate = [&](const M3& Rm, const V3& t, double A[6][6], double g[6]) {
-            double sum = 0;
-            for (const auto& p : samples) {
-                const MotionSample& source = *p.source;
-                const V3 c = mul(Rm, V3{p.x, p.y, 1.0});
-                const double qx = c[0] + t[0] * source.depth, qy = c[1] + t[1] * source.depth;
-                const double qz = std::max(c[2] + t[2] * source.depth, 1e-6);
+            double sum = 0; int n = 0;
+            for (const auto& p : s) {
+                if (p.valid < 0.5f) continue;
+                const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f, d = p.depth;
+                const V3 c = mul(Rm, V3{X, Y, 1.0});
+                const double qx = c[0] + t[0] * d, qy = c[1] + t[1] * d, qz = std::max(c[2] + t[2] * d, 1e-6);
                 const double px = w * 0.5 + fp * qx / qz, py = h * 0.5 - fp * qy / qz;
-                const double r[2] = {px - (source.x + source.mx), py - (source.y + source.my)};
-                sum += r[0] * r[0] + r[1] * r[1];
+                const double r[2] = {px - (p.x + p.mx), py - (p.y + p.my)};
+                sum += r[0] * r[0] + r[1] * r[1]; ++n;
                 if (!A) continue;
+                // d(px, py)/dq
                 const double iz = 1.0 / qz;
                 const double dq[2][3] = {{fp * iz, 0, -fp * qx * iz * iz}, {0, -fp * iz, fp * qy * iz * iz}};
+                // dq/d(delta) = -[c]x  (c = R X), dq/dT = d * I
                 const double sk[3][3] = {{0, c[2], -c[1]}, {-c[2], 0, c[0]}, {c[1], -c[0], 0}};
                 double J[2][6];
                 for (int a = 0; a < 2; ++a) {
                     for (int k = 0; k < 3; ++k) J[a][k] = dq[a][0] * sk[0][k] + dq[a][1] * sk[1][k] + dq[a][2] * sk[2][k];
-                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * source.depth;
+                    for (int k = 0; k < 3; ++k) J[a][3 + k] = dq[a][k] * d;
                 }
                 for (int a = 0; a < 2; ++a)
                     for (int i = 0; i < 6; ++i) {
@@ -161,7 +151,8 @@ public:
                         for (int j = i; j < 6; ++j) A[i][j] += J[a][i] * J[a][j];
                     }
             }
-            return used ? sum / used : 1e30;
+            used = n;
+            return n ? sum / n : 1e30;
         };
         double lambda = 0;
         auto prior_cost = [&](const V3& t) {
@@ -181,7 +172,7 @@ public:
             for (int i = 0; i < 6; ++i) for (int j = 0; j < i; ++j) A[i][j] = A[j][i];
             if (lambda > 0)
                 for (int i = 0; i < 3; ++i) { A[3 + i][3 + i] += lambda; g[3 + i] += lambda * (T[i] - (*prior)[i]); }
-            for (int i = 0; i < 6; ++i) A[i][i] += 1e-9 + 1e-6 * A[i][i];
+            for (int i = 0; i < 6; ++i) A[i][i] += 1e-9 + 1e-6 * A[i][i];  // damping: translation is weak without near samples
             double step[6];
             if (!solve6(A, g, step)) break;
             const M3 Rn = mul(rotation(V3{-step[0], -step[1], -step[2]}), R);
@@ -381,7 +372,7 @@ public:
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
             const auto initial_fit_start = timings ? Clock::now() : Clock::time_point{};
-            double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3, &fit_motion_scratch_);
+            double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
             if (timings) timings->translation_initial_fit_ms += std::chrono::duration<double, std::milli>(Clock::now() - initial_fit_start).count();
             const auto classification_start = timings ? Clock::now() : Clock::time_point{};
             auto& errs = error_scratch_;
@@ -405,7 +396,7 @@ public:
             if (timings) timings->translation_classification_ms += std::chrono::duration<double, std::milli>(Clock::now() - classification_start).count();
             if (inliers.size() >= 32) {
                 const auto refit_start = timings ? Clock::now() : Clock::time_point{};
-                e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior, 5, &fit_motion_scratch_);
+                e = fit_motion(inliers, w, h, f, o, t, fp, prior, move_prior);
                 if (timings) timings->translation_refit_ms += std::chrono::duration<double, std::milli>(Clock::now() - refit_start).count();
             }
             if (std::isfinite(e) && (std::sqrt(e) < acceptable(valid, sorted_error_scratch_) || (found && typical_error(valid, o, t, w, h, f, fp) < typical_error(valid, omega, V3{}, w, h, f, fp)))) {
@@ -971,7 +962,6 @@ private:
     std::vector<float> depth_scratch_, carried_depth_scratch_;
     std::vector<MotionSample> distant_scratch_, inlier_scratch_, valid_scratch_;
     std::vector<double> error_scratch_, sorted_error_scratch_;
-    std::vector<FitSample> fit_motion_scratch_;
 };
 
 }  // namespace fw
