@@ -107,6 +107,7 @@ struct App {
 // threads, and a std::thread still running when its owner is destroyed aborts the game on exit; the add-on keeps its
 // producer the same way)
 App& g_app = *new App;
+std::mutex g_mouse_source_mutex;
 
 // Sequence recording (development, Ctrl+Shift+F8 with "Record detailed diagnostics" ticked): every game frame the presenter
 // takes in - its picture shrunk to about 1080 lines, depth, motion vectors, the HUD layer's coverage - and per frame the
@@ -3862,6 +3863,8 @@ void follow_game_window() {
 }
 
 void take_mouse(std::int64_t q, long dx, long dy);
+void take_mouse_fallback(std::int64_t q, long dx, long dy);
+void take_mouse_foreground(std::int64_t q, long dx, long dy);
 // (TestBench: the test game's scripted mouse moves, from the bench header - see shared/test_bench.hpp; not from Windows)
 void bench_input_thread() {
     const std::wstring base = L"Local\\XPAR_Bench_" + std::to_wstring(g_app.pid);
@@ -3898,6 +3901,18 @@ void take_mouse(std::int64_t q, long dx, long dy) {
     // (not while the ReShade menu has the mouse: the game's camera does not move then)
     if (!g_app.shared || !g_app.shared->overlay_open) g_app.model.mouse.add(seconds(q), dx, dy);
     if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", q, dx, dy);
+}
+
+// Serialize the fallback and foreground streams during their handover. This also keeps diagnostic CSV writes ordered.
+void take_mouse_fallback(std::int64_t q, long dx, long dy) {
+    std::lock_guard<std::mutex> lock(g_mouse_source_mutex);
+    if (g_app.shared && InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
+        !g_bench_input_owned.load(std::memory_order_relaxed)) take_mouse(q, dx, dy);
+}
+void take_mouse_foreground(std::int64_t q, long dx, long dy) {
+    std::lock_guard<std::mutex> lock(g_mouse_source_mutex);
+    if (g_app.shared && InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) != 0 &&
+        !g_bench_input_owned.load(std::memory_order_relaxed)) take_mouse(q, dx, dy);
 }
 
 // (2.2 Phase 0, development: inside the game the raw mouse is read by a small process of its own -
@@ -3941,10 +3956,8 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             UINT size = sizeof(raw);
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
                 raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
-                (raw.data.mouse.lLastX || raw.data.mouse.lLastY) &&
-                InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0 &&
-                !g_bench_input_owned.load(std::memory_order_relaxed))
-                take_mouse(qpc_now(), raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+                (raw.data.mouse.lLastX || raw.data.mouse.lLastY))
+                take_mouse_fallback(qpc_now(), raw.data.mouse.lLastX, raw.data.mouse.lLastY);
             break;  // DefWindowProc must still run for WM_INPUT cleanup
         }
         case WM_TIMER:
@@ -3970,9 +3983,10 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 // PoseModel or the render thread.
 std::thread start_foreground_mouse_reader() {
     return std::thread([]() {
+        LONG64 read = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
         const std::wstring name = foreground_mouse_event_name(g_app.pid);
         HANDLE signal = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
-        LONG64 read = InterlockedCompareExchange64(&g_app.shared->foreground_mouse.written, 0, 0);
+        bool announced = false;
         while (g_app.running) {
             if (signal) WaitForSingleObject(signal, 100);
             else Sleep(100);
@@ -3980,7 +3994,11 @@ std::thread start_foreground_mouse_reader() {
             if (written - read > LONG64(kForegroundMouseRingSize)) read = written - kForegroundMouseRingSize;
             for (; read < written; ++read) {
                 const ForegroundMouseEvent e = g_app.shared->foreground_mouse.events[read % kForegroundMouseRingSize];
-                take_mouse(e.qpc, e.dx, e.dy);
+                if (!announced) {
+                    logf("foreground raw mouse stream active; background input fallback bypassed");
+                    announced = true;
+                }
+                take_mouse_foreground(e.qpc, e.dx, e.dy);
             }
         }
         if (signal) CloseHandle(signal);
@@ -4009,8 +4027,7 @@ std::thread start_mouse_from_helper() {
             if (written - read > LONG64(MouseRing::kSize)) read = written - MouseRing::kSize;
             for (; read < written; ++read) {
                 const MouseRing::Event e = ring->events[read % MouseRing::kSize];
-                if (InterlockedCompareExchange(&g_app.shared->foreground_mouse.observed, 0, 0) == 0)
-                    take_mouse(e.qpc, e.dx, e.dy);
+                take_mouse_fallback(e.qpc, e.dx, e.dy);
             }
         }
     });
@@ -4169,7 +4186,8 @@ static int presenter_main(HINSTANCE instance, DWORD pid, const std::filesystem::
     // (not inside the game: raw input is one registration per process and usage - ours would take the game's mouse; there
     // a helper process reads it - see MouseRing)
     RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_INPUTSINK, g_app.overlay};  // generic desktop / mouse
-    std::thread foreground_mouse_reader = start_foreground_mouse_reader();
+    std::thread foreground_mouse_reader;
+    if (!g_app.shadow && !g_app.game_intake) foreground_mouse_reader = start_foreground_mouse_reader();
     std::thread mouse_reader;
     if (g_app.shadow) logf("shadow intake (development): Show original's intake beside FrameWarpPresenter.exe - no window, no claims");
     else if (g_app.game_intake) logf("the intake in the game: frames taken in on the game's own queue, handed to FrameWarpPresenter.exe - no window");

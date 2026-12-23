@@ -282,7 +282,7 @@ static void prediction_handles_abrupt_reversal() {
 // completed in the first 4 ms is not visible to the helper until its ~8 ms batch arrives; a
 // +12/-12 flick-and-reversal inside one batch can disappear completely. This is a limitation of
 // the OS-delivered data, not something the predictor can reconstruct.
-static static void foreground_mouse_ring_preserves_packets() {
+static void foreground_mouse_ring_preserves_packets() {
     ForegroundMouseRing ring{};
     push_foreground_mouse_event(ring, 100, 7, -2);
     push_foreground_mouse_event(ring, 200, -3, 5);
@@ -294,7 +294,7 @@ static static void foreground_mouse_ring_preserves_packets() {
            "foreground mouse ring preserves the reversal packet and timestamp");
 }
 
-void background_batch_loses_fast_flick_timing() {
+static void background_batch_loses_fast_flick_timing() {
     PoseModel direct, batched;
     direct.mouse.set_spread(false);
     batched.mouse.set_spread(true);

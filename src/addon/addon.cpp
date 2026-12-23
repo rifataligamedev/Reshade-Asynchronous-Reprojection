@@ -67,6 +67,7 @@ std::atomic<HWND> g_foreground_mouse_target{nullptr};
 std::atomic<bool> g_foreground_mouse_exact_target{false};
 std::atomic<bool> g_foreground_mouse_hook_enabled{false};
 std::atomic<long> g_foreground_mouse_hook_inflight{0};
+DWORD g_foreground_mouse_failed_tid = 0;
 HANDLE g_foreground_mouse_event = nullptr;
 
 LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARAM lparam) {
@@ -81,18 +82,18 @@ LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARA
             if (message && message->message == WM_INPUT && (!exact_target || message->hwnd == expected)) {
                 RAWINPUT raw{};
                 UINT size = sizeof(raw);
-                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(message->lParam), RID_INPUT, &raw, &size,
-                                    sizeof(RAWINPUTHEADER)) != UINT(-1) && raw.header.dwType == RIM_TYPEMOUSE) {
+                const UINT bytes = GetRawInputData(reinterpret_cast<HRAWINPUT>(message->lParam), RID_INPUT, &raw, &size,
+                                                    sizeof(RAWINPUTHEADER));
+                if (bytes != UINT(-1) && bytes >= sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE) &&
+                    raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
+                    (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
                     fw::Shared* shared = g_foreground_mouse_shared.load(std::memory_order_acquire);
                     if (shared && shared->magic == fw::kMagic) {
-                        if (!(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) &&
-                            (raw.data.mouse.lLastX || raw.data.mouse.lLastY)) {
-                            fw::push_foreground_mouse_event(shared->foreground_mouse, fw::qpc_now(),
-                                                            raw.data.mouse.lLastX, raw.data.mouse.lLastY);
-                            if (g_foreground_mouse_event) SetEvent(g_foreground_mouse_event);
-                        }
-                        // Even a button-only mouse packet proves this is the game's standard message-based path.
+                        fw::push_foreground_mouse_event(shared->foreground_mouse, fw::qpc_now(),
+                                                        raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+                        // Switch sources before waking the consumer, so a delayed background batch is discarded.
                         InterlockedExchange(&shared->foreground_mouse.observed, 1);
+                        if (g_foreground_mouse_event) SetEvent(g_foreground_mouse_event);
                     }
                 }
             }
@@ -145,8 +146,10 @@ void ensure_foreground_mouse_hook() {
     std::lock_guard<std::mutex> lock(g_foreground_mouse_hook_mutex);
     if (!target_tid || target_pid != GetCurrentProcessId()) {
         remove_foreground_mouse_hook_locked();
+        g_foreground_mouse_failed_tid = 0;
         return;  // no in-process raw-mouse target: keep the existing background listener
     }
+    if (!g_foreground_mouse_hook && g_foreground_mouse_failed_tid == target_tid) return;
     if (g_foreground_mouse_hook && g_foreground_mouse_hook_tid == target_tid) {
         g_foreground_mouse_target.store(target, std::memory_order_release);
         g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
@@ -164,6 +167,7 @@ void ensure_foreground_mouse_hook() {
     if (!g_foreground_mouse_event) return;
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, foreground_mouse_getmessage_hook, nullptr, target_tid);
     if (!hook) {
+        g_foreground_mouse_failed_tid = target_tid;
         char message[160];
         std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input hook unavailable on thread %lu (error %lu); using background input",
                       target_tid, GetLastError());
@@ -172,9 +176,10 @@ void ensure_foreground_mouse_hook() {
     }
     g_foreground_mouse_hook = hook;
     g_foreground_mouse_hook_tid = target_tid;
+    g_foreground_mouse_failed_tid = 0;
     g_foreground_mouse_hook_enabled.store(true, std::memory_order_release);
     char message[128];
-    std::snprintf(message, sizeof(message), "XPAR: observing foreground Raw Input on game thread %lu", target_tid);
+    std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input observer installed on game thread %lu", target_tid);
     fw::diag_log(reshade::log::level::info, message);
 }
 
@@ -186,6 +191,7 @@ void shutdown_foreground_mouse_hook() {
         g_foreground_mouse_event = nullptr;
     }
     g_foreground_mouse_shared.store(nullptr, std::memory_order_release);
+    g_foreground_mouse_failed_tid = 0;
 }
 
 std::uint32_t to_dxgi_color_space(color_space cs) {
