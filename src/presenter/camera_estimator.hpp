@@ -269,7 +269,7 @@ public:
             const double limit = std::max(1.0, 3.0 * sorted[sorted.size() / 2]);
             std::vector<MotionSample> inliers;
             for (std::size_t i = 0; i < distant.size(); ++i) if (errs[i] <= limit) inliers.push_back(distant[i]);
-            if (inliers.size() >= 16) { V3 t0{}; e = fit_motion(inliers, w, h, f, omega, t0, fp); }
+            if (inliers.size() >= 16) e = fit_rotation(inliers, w, h, f, omega, fp);
             ok = std::isfinite(e) && std::sqrt(e) < acceptable(distant);
             last_residual_ = std::sqrt(e);
             // Estimated motion vectors that the plain fit cannot explain (a storm, water): the turn most of
