@@ -371,8 +371,20 @@ public:
             without_carried_in_place(valid, carried_depth_scratch_);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             V3 o = omega, t{};
+            // The first fit only seeds the all-sample classification. A spatially spread subset is
+            // enough for that seed; the inlier refit below still uses every classified sample.
+            auto& initial_samples = translation_initial_scratch_;
+            initial_samples.clear();
+            constexpr std::size_t kInitialFitSamples = 1024;
+            if (valid.size() > kInitialFitSamples) {
+                initial_samples.reserve(kInitialFitSamples);
+                for (std::size_t i = 0; i < kInitialFitSamples; ++i)
+                    initial_samples.push_back(valid[(i * valid.size()) / kInitialFitSamples]);
+            } else {
+                initial_samples.assign(valid.begin(), valid.end());
+            }
             const auto initial_fit_start = timings ? Clock::now() : Clock::time_point{};
-            double e = fit_motion(valid, w, h, f, o, t, fp, prior, move_prior, 3);
+            double e = fit_motion(initial_samples, w, h, f, o, t, fp, prior, move_prior, 3);
             if (timings) timings->translation_initial_fit_ms += std::chrono::duration<double, std::milli>(Clock::now() - initial_fit_start).count();
             const auto classification_start = timings ? Clock::now() : Clock::time_point{};
             auto& errs = error_scratch_;
@@ -961,6 +973,7 @@ private:
     // Retain capacity between frames so steady-state updates reuse their sample/median arrays.
     std::vector<float> depth_scratch_, carried_depth_scratch_;
     std::vector<MotionSample> distant_scratch_, inlier_scratch_, valid_scratch_;
+    std::vector<MotionSample> translation_initial_scratch_;
     std::vector<double> error_scratch_, sorted_error_scratch_;
 };
 
