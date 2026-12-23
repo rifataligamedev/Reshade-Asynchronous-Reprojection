@@ -1412,7 +1412,9 @@ void render_thread() {
         // they do not change the pacing controller's inputs.
         std::vector<double> ready, cpu_submit, gpu_queue, gpu_exec;
         double ready_p95_ms = -1.0, ready_p99_ms = -1.0;
-        double cpu_submit_p95_ms = -1.0, gpu_queue_p95_ms = -1.0, gpu_exec_p95_ms = -1.0;
+        double cpu_submit_p95_ms = -1.0, cpu_submit_p99_ms = -1.0;
+        double gpu_queue_p95_ms = -1.0, gpu_queue_p99_ms = -1.0;
+        double gpu_exec_p95_ms = -1.0, gpu_exec_p99_ms = -1.0;
         std::uint32_t timing_samples = 0;
         int refreshes[8] = {}, matched = 0, late = 0, usual = -1;
         int late_logged = 0, matched_logged = 0, prev_r = -1;
@@ -3434,8 +3436,11 @@ void render_thread() {
                     auto_lead.ready_p95_ms = percentile_ms(auto_lead.ready, 95);
                     auto_lead.ready_p99_ms = percentile_ms(auto_lead.ready, 99);
                     auto_lead.cpu_submit_p95_ms = percentile_ms(auto_lead.cpu_submit, 95);
+                    auto_lead.cpu_submit_p99_ms = percentile_ms(auto_lead.cpu_submit, 99);
                     auto_lead.gpu_queue_p95_ms = percentile_ms(auto_lead.gpu_queue, 95);
+                    auto_lead.gpu_queue_p99_ms = percentile_ms(auto_lead.gpu_queue, 99);
                     auto_lead.gpu_exec_p95_ms = percentile_ms(auto_lead.gpu_exec, 95);
+                    auto_lead.gpu_exec_p99_ms = percentile_ms(auto_lead.gpu_exec, 99);
                     auto_lead.timing_samples = static_cast<std::uint32_t>(auto_lead.ready.size());
                     ready_percentile_valid = ready_percentile_ms >= 0.0;
                     if (ready_percentile_valid)
@@ -3714,11 +3719,12 @@ void render_thread() {
                              settings.present_lead_auto ? "automatic" : "manual", auto_lead.margin_ms, st.presents_queued, auto_lead.late_logged,
                              auto_lead.matched_logged, auto_lead.usual);
                     if (auto_lead.timing_samples)
-                        logf("GPU deadline timing P95/P99 (ms, %u matched frames): wake-to-submit %.2f | queue wait %.2f | GPU execution %.2f | "
-                             "total ready %.2f/%.2f | lead %.2f, target %.2f",
-                             auto_lead.timing_samples, auto_lead.cpu_submit_p95_ms, auto_lead.gpu_queue_p95_ms,
-                             auto_lead.gpu_exec_p95_ms, auto_lead.ready_p95_ms, auto_lead.ready_p99_ms,
-                             auto_lead.lead_ms, auto_lead.target_ms);
+                        logf("GPU deadline timing P95/P99 (ms, %u matched frames): wake-to-submit %.2f/%.2f | queue wait %.2f/%.2f | "
+                             "GPU execution %.2f/%.2f | total ready %.2f/%.2f | lead %.2f, target %.2f",
+                             auto_lead.timing_samples, auto_lead.cpu_submit_p95_ms, auto_lead.cpu_submit_p99_ms,
+                             auto_lead.gpu_queue_p95_ms, auto_lead.gpu_queue_p99_ms,
+                             auto_lead.gpu_exec_p95_ms, auto_lead.gpu_exec_p99_ms,
+                             auto_lead.ready_p95_ms, auto_lead.ready_p99_ms, auto_lead.lead_ms, auto_lead.target_ms);
                     {
                         const auto& hk = sh.hooks;
                         if (sh.settings.frame_cap && hk.cap_reflex) logf("prevent GPU queueing: standing aside, the game's NVIDIA Reflex is on");
