@@ -792,6 +792,18 @@ static void late_camera_slew_reservation() {
            "the normal Auto 5 forward slew limit remains 0.25 ms");
     EXPECT(std::fabs(auto5_forward_slew_cap(true) - 0.125e-3) < eps,
            "late-camera mode reserves 0.125 ms for its second sample");
+    EXPECT(!auto5_reserve_late_camera(false, true, true, true, false),
+           "do not reserve time until the previous frame actually used compact gather");
+    EXPECT(auto5_reserve_late_camera(true, true, true, true, false),
+           "reserve time when late camera and the compact gather path are active");
+    EXPECT(!auto5_reserve_late_camera(true, false, true, true, false),
+           "do not reserve time when the selected warp engine cannot use the gather path");
+    EXPECT(!auto5_reserve_late_camera(true, true, false, true, false),
+           "do not reserve time when late camera is disabled");
+    EXPECT(!auto5_reserve_late_camera(true, true, true, false, false),
+           "do not reserve time when compact gather is disabled");
+    EXPECT(!auto5_reserve_late_camera(true, true, true, true, true),
+           "do not reserve time for inverted warp");
 
     for (double requested : {-1.0e-3, 0.0, 0.05e-3, 0.125e-3, 0.2e-3, 0.25e-3, 1.0e-3}) {
         const double early = std::clamp(requested, -0.6e-3, auto5_forward_slew_cap(true));

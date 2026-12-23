@@ -28,6 +28,10 @@ namespace fw {
 // late-camera path is enabled, reserve half of that allowance for the fresher second sample.
 constexpr double kAuto5ForwardSlewSeconds = 0.25e-3;
 constexpr double kAuto5LateCameraReserveSeconds = 0.125e-3;
+constexpr bool auto5_reserve_late_camera(bool previous_frame_gathered, bool own_engine, bool late_camera_enabled,
+                                         bool fast_gather_enabled, bool invert_warp) {
+    return previous_frame_gathered && own_engine && late_camera_enabled && fast_gather_enabled && !invert_warp;
+}
 constexpr double auto5_forward_slew_cap(bool reserve_late_camera) {
     return reserve_late_camera ? kAuto5ForwardSlewSeconds - kAuto5LateCameraReserveSeconds : kAuto5ForwardSlewSeconds;
 }

@@ -1435,6 +1435,8 @@ void render_thread() {
     std::uint64_t log_paced = 0;  // (presents whose turn even pacing made, since the last log line)
     // Auto latency "camera as of now": the time ahead of Auto's camera in use (s).
     double now_ahead = 0;
+    // Reserve late-camera slew only after the preceding refresh really selected compact gather.
+    bool late_gather_reservation_ready = false;
     // Auto latency 7 (XPAR adds no latency): the shown camera's time against the planned wake-up (s, followed gently), and the
     // wait from the planned wake-up to the present - the XPAR row counts from the present (the last 120 warped presents).
     double zero_offset = 0;
@@ -1502,6 +1504,8 @@ void render_thread() {
         }
         else if (!paced_last) sleep_until(qpc_now() + g_qpc_frequency / 1000, !g_app.game_intake);  // (the intake in the game: no spin - see below)
         if (!g_app.running) break;
+        const bool previous_late_gather = late_gather_reservation_ready;
+        late_gather_reservation_ready = false;
         if (g_app.shadow) {
             std::memcpy(&sh, g_app.real_shared, sizeof(Shared));
             sh.settings.show_original = 1;
@@ -2898,8 +2902,10 @@ void render_thread() {
                     }
                     allowed = lo;
                 }
-                const bool reserve_late_camera = own_engine && settings.reflex_late_camera && settings.reflex_fast_gather &&
-                                                 !settings.invert_warp;
+                const bool reserve_late_camera = auto5_reserve_late_camera(previous_late_gather, own_engine,
+                                                                             settings.reflex_late_camera != 0,
+                                                                             settings.reflex_fast_gather != 0,
+                                                                             settings.invert_warp != 0);
                 const double previous_ahead = now_ahead;
                 now_ahead = std::clamp(now_ahead + std::clamp(allowed - now_ahead, -0.6e-3,
                                                               auto5_forward_slew_cap(reserve_late_camera)), 0.0, ahead);
@@ -3099,17 +3105,22 @@ void render_thread() {
                 warped = unmoved || renderer.own_warp(source, settings.use_ui_tags != 0, inputs.no_warp_mask != nullptr, m.data(), inputs.depth_inverted,
                                                      settings.background_memory != 0, generated,
                                                      settings.edge_fill == 1, input_part ? m_input.data() : nullptr);
+                const bool reflex_gather_recorded = !unmoved && warped && renderer.reflex_gather_recorded();
+                late_gather_reservation_ready = reflex_gather_recorded && settings.reflex_late_camera &&
+                                                settings.reflex_fast_gather && settings.auto_prediction == 5 &&
+                                                own_engine && !settings.invert_warp;
                 // Reflex-style late latch: the command list is recorded but not submitted yet. Re-predict from
                 // newer raw input, then overwrite this frame's mapped matrix slot before finish_frame submits it.
                 // Keep the original prediction if it would exceed Auto 5's edge budget or leave the small-turn path.
-                if (!unmoved && warped && settings.reflex_late_camera && settings.reflex_fast_gather &&
+                if (reflex_gather_recorded && settings.reflex_late_camera && settings.reflex_fast_gather &&
                     settings.auto_prediction == 5 && !settings.invert_warp && late_edge_ready) {
                     // Low-overhead opt-in telemetry: determine whether the late latch is starved by Auto 5's
                     // slew cap, has no elapsed input window, is edge-limited, or fails to update the mapped matrix.
                     struct LateStats {
-                        double since = 0.0, advanced_ms = 0.0;
+                        double since = 0.0, advanced_ms = 0.0, input_component_delta_mrad = 0.0;
                         std::uint64_t eligible = 0, no_budget = 0, no_window = 0, edge_rejected = 0, matrix_failed = 0, updated = 0;
                         std::uint64_t late_input_packets = 0, frames_with_late_input = 0;
+                        std::uint64_t input_component_samples = 0, fresh_input_effect_frames = 0;
                     };
                     static LateStats stats;
                     ++stats.eligible;
@@ -3127,6 +3138,12 @@ void render_thread() {
                     else if (elapsed <= 1e-6 || late_time <= t_camera + now_ahead + 1e-6) ++stats.no_window;
                     else {
                         Prediction late = g_app.model.predict(late_time);
+                        const double input_component_delta_mrad =
+                            std::hypot(late.input_yaw - p.input_yaw, late.input_pitch - p.input_pitch) * 1000.0;
+                        stats.input_component_delta_mrad += input_component_delta_mrad;
+                        ++stats.input_component_samples;
+                        if (late_input_packets > 0 && input_component_delta_mrad > 0.001)
+                            ++stats.fresh_input_effect_frames;
                         const double late_x = 0.5 * std::tan(std::min(std::fabs(late.yaw), 1.4)) * late_sx;
                         const double late_y = 0.5 * std::tan(std::min(std::fabs(late.pitch), 1.4)) * late_sy;
                         if (!settings.edge_unlimited && (late_x > late_limit_x || late_y > late_limit_y)) ++stats.edge_rejected;
@@ -3145,13 +3162,16 @@ void render_thread() {
                         }
                     }
                     if (sample_wall - stats.since >= 5.0) {
-                        logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, late input packets %llu on %llu frames, edge rejected %llu, matrix update failed %llu",
+                        logf("XPAR late camera (last %.1f s): eligible %llu, updated %llu (avg advance %.3f ms), no slew budget %llu, no time window %llu, late input packets %llu on %llu frames, input component change %.3f mrad avg (%llu samples; fresh-input change %llu frames), edge rejected %llu, matrix update failed %llu",
                              sample_wall - stats.since, static_cast<unsigned long long>(stats.eligible),
                              static_cast<unsigned long long>(stats.updated),
                              stats.updated ? stats.advanced_ms / stats.updated : 0.0,
                              static_cast<unsigned long long>(stats.no_budget), static_cast<unsigned long long>(stats.no_window),
                              static_cast<unsigned long long>(stats.late_input_packets), static_cast<unsigned long long>(stats.frames_with_late_input),
-                             static_cast<unsigned long long>(stats.edge_rejected), static_cast<unsigned long long>(stats.matrix_failed));
+                             stats.input_component_samples ? stats.input_component_delta_mrad / stats.input_component_samples : 0.0,
+                              static_cast<unsigned long long>(stats.input_component_samples),
+                              static_cast<unsigned long long>(stats.fresh_input_effect_frames),
+                              static_cast<unsigned long long>(stats.edge_rejected), static_cast<unsigned long long>(stats.matrix_failed));
                         stats = LateStats{};
                         stats.since = sample_wall;
                     }

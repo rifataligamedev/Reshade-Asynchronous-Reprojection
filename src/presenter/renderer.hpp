@@ -497,6 +497,8 @@ public:
         reflex_fast_gather_ = on;
         return true;
     }
+    // True only when own_warp selected and recorded the compact gather for the current frame.
+    bool reflex_gather_recorded() const { return reflex_gather_recorded_; }
     // Overwrite the current frame's mapped inverse-homography slot after command recording but before submission.
     bool update_reflex_gather_matrix(const float source_to_target[16]);
     // (the learned HUD detection alone: where nothing is learned, one pixel of each 2x2 a frame, turning - see cs_hud_count; on by
