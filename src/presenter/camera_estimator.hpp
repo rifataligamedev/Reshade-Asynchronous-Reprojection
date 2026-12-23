@@ -28,60 +28,63 @@ public:
     using M3 = std::array<V3, 3>;  // rows
 
     // Rotation (current camera -> previous camera, camera coords x right, y up, z forward) that best
-    // explains the samples' motion for focal length f (pixels). Returns the mean squared residual (px^2).
-    static double fit_rotation(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega) {
-        auto residual = [&](const V3& o) {
-            const M3 R = rotation(o);
+    // explains the samples' motion for focal lengths f (current) and fp (previous, 0: same). Returns
+    // the mean squared residual (px^2). This rotation-only fit is used on distant samples before the
+    // full six-parameter fit on inliers; keeping translation out here avoids solving three unused DOFs.
+    static double fit_rotation(const std::vector<MotionSample>& s, double w, double h, double f, V3& omega, double fp = 0) {
+        if (fp <= 0) fp = f;
+        auto residual = [&](const M3& R) {
             double sum = 0; int n = 0;
             for (const auto& p : s) {
                 if (p.valid < 0.5f) continue;
                 const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f;
                 const V3 c = mul(R, V3{X, Y, 1.0});
                 if (c[2] <= 1e-6) { sum += 1e6; ++n; continue; }
-                const double px = w * 0.5 + f * c[0] / c[2], py = h * 0.5 - f * c[1] / c[2];
+                const double px = w * 0.5 + fp * c[0] / c[2], py = h * 0.5 - fp * c[1] / c[2];
                 const double ex = px - (p.x + p.mx), ey = py - (p.y + p.my);
                 sum += ex * ex + ey * ey; ++n;
             }
             return n ? sum / n : 1e30;
         };
-        // Linear start (small rotations), then Gauss-Newton with a numeric Jacobian on the exact model.
-        omega = linear_rotation(s, w, h, f);
-        double best = residual(omega);
+        omega = linear_rotation(s, w, h, f, fp);
+        M3 R = rotation(omega);
+        double best = residual(R);
+        // Analytic Gauss-Newton Jacobian for rotation only; no finite-difference projections.
         for (int it = 0; it < 4; ++it) {
-            double JtJ[3][3] = {}, Jtr[3] = {};
-            const double eps = 1e-5;
-            // Build J^T J and J^T r from per-sample residual vectors.
-            const M3 R0 = rotation(omega);
-            M3 Rd[3];
-            for (int k = 0; k < 3; ++k) { V3 o = omega; o[k] += eps; Rd[k] = rotation(o); }
+            double A[3][3] = {}, g[3] = {};
             for (const auto& p : s) {
                 if (p.valid < 0.5f) continue;
                 const double X = (p.x - w * 0.5) / f, Y = -(p.y - h * 0.5) / f;
-                auto project = [&](const M3& R, double& px, double& py) {
-                    const V3 c = mul(R, V3{X, Y, 1.0});
-                    const double z = std::max(c[2], 1e-6);
-                    px = w * 0.5 + f * c[0] / z; py = h * 0.5 - f * c[1] / z;
-                };
-                double px, py; project(R0, px, py);
+                const V3 c = mul(R, V3{X, Y, 1.0});
+                const double z = std::max(c[2], 1e-6);
+                const double qx = c[0], qy = c[1];
+                const double px = w * 0.5 + fp * qx / z, py = h * 0.5 - fp * qy / z;
                 const double r[2] = {px - (p.x + p.mx), py - (p.y + p.my)};
-                double J[2][3];
-                for (int k = 0; k < 3; ++k) {
-                    double qx, qy; project(Rd[k], qx, qy);
-                    J[0][k] = (qx - px) / eps; J[1][k] = (qy - py) / eps;
-                }
+                const double dq[2][3] = {{fp / z, 0, -fp * qx / (z * z)},
+                                         {0, -fp / z, fp * qy / (z * z)}};
+                const double skew[3][3] = {{0, c[2], -c[1]}, {-c[2], 0, c[0]}, {c[1], -c[0], 0}};
+                double J[2][3]{};
+                for (int a = 0; a < 2; ++a)
+                    for (int k = 0; k < 3; ++k)
+                        J[a][k] = dq[a][0] * skew[0][k] + dq[a][1] * skew[1][k] + dq[a][2] * skew[2][k];
                 for (int a = 0; a < 2; ++a)
                     for (int i = 0; i < 3; ++i) {
-                        Jtr[i] += J[a][i] * r[a];
-                        for (int j = 0; j < 3; ++j) JtJ[i][j] += J[a][i] * J[a][j];
+                        g[i] += J[a][i] * r[a];
+                        for (int j = i; j < 3; ++j) A[i][j] += J[a][i] * J[a][j];
                     }
             }
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < i; ++j) A[i][j] = A[j][i];
+                A[i][i] += 1e-9 + 1e-6 * A[i][i];
+            }
             V3 step{};
-            if (!solve3(JtJ, Jtr, step)) break;
-            V3 next{omega[0] - step[0], omega[1] - step[1], omega[2] - step[2]};
+            if (!solve3(A, g, step)) break;
+            const M3 next = mul(rotation(V3{-step[0], -step[1], -step[2]}), R);
             const double e = residual(next);
             if (!(e < best)) break;
-            omega = next; best = e;
+            R = next; best = e;
         }
+        omega = log_rotation(R);
         return best;
     }
 
@@ -257,8 +260,7 @@ public:
             if (!learned_locked_) learn_fov(distant, all, w, h, noisy, found);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
             omega = linear_rotation(distant, w, h, f, fp);
-            V3 no_move{};
-            double e = fit_motion(distant, w, h, f, omega, no_move, fp);  // distant: rotation dominates; T is refitted below
+            double e = fit_rotation(distant, w, h, f, omega, fp);  // distant samples constrain rotation; translation is fitted later
             // Reject samples the rotation does not explain (moving objects, near geometry), then refit.
             std::vector<double> errs;
             const M3 R = rotation(omega);
