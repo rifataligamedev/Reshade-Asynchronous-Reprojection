@@ -900,6 +900,7 @@ private:
 
     ComPtr<ID3D12RootSignature> root_, root_x_, root_w_;
     ID3D12RootSignature* compute_root_bound_ = nullptr;  // command-list state; invalidated on every Reset
+    ID3D12PipelineState* compute_pso_bound_ = nullptr;  // same; avoids rebinding an unchanged compute PSO
     // Passes with the second constant block and 10 SRVs (the XPAR warp and the moving objects).
     void w_dispatch(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, UINT groups_x, UINT groups_y);
     void w_dispatch_indirect(ID3D12PipelineState* pso, const void* constants, const float w[kWConstants], UINT table, ID3D12Resource* args);
