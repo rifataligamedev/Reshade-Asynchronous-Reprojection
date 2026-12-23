@@ -63,6 +63,18 @@ jobs:
             third_party/DLSS/lib/Windows_x86_64/x64
           key: windows-2022-dlss-9981c6350dc58c0ce21f024fd65e31e851c31689
 
+      # shader_bake already caches each compiled shader by its source and compiler flags.
+      # Persist that cache between clean GitHub-hosted runners so unchanged shaders
+      # are loaded instead of taking minutes to compile again.
+      - name: Restore compiled shader cache
+        id: shader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/shader_bake_cache
+          key: windows-2022-shader-cache-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            windows-2022-shader-cache-${{ github.ref_name }}-
+            windows-2022-shader-cache-
       # ccache 4.11.3 supports MSVC. Copying it as cl.exe lets the Visual
       # Studio generator use the compiler cache without switching generators.
       - name: Restore MSVC compiler cache
@@ -99,6 +111,12 @@ jobs:
         id: build
         run: cmake --build build --config Release --parallel
 
+      - name: Save compiled shader cache
+        if: ${{ steps.build.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/shader_bake_cache
+          key: windows-2022-shader-cache-${{ github.ref_name }}-${{ github.sha }}
       - name: Run camera estimator tests and benchmark
         run: |
           & .\\build\\Release\\estimator_tests.exe
