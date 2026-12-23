@@ -3432,11 +3432,13 @@ void render_thread() {
                     ready_percentile_valid = ready_percentile_ms >= 0.0;
                     if (ready_percentile_valid)
                         auto_lead.target_ms = std::clamp(ready_percentile_ms + auto_lead.margin_ms, 1.0, 8.0);
+                    // Keep collecting if fewer than 60 usable timing samples were available;
+                    // this preserves the controller's original minimum-sample behavior.
+                    auto_lead.ready.clear();
+                    auto_lead.cpu_submit.clear();
+                    auto_lead.gpu_queue.clear();
+                    auto_lead.gpu_exec.clear();
                 }
-                auto_lead.ready.clear();
-                auto_lead.cpu_submit.clear();
-                auto_lead.gpu_queue.clear();
-                auto_lead.gpu_exec.clear();
                 // Only shed motion-estimation work when measured GPU completion is consuming the actual
                 // wake-up-to-composition budget. Missed presents still increase the lead margin above, but
                 // can also be caused by CPU/compositor delays and are not, by themselves, a reason to lower flow quality.
