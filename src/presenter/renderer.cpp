@@ -7766,6 +7766,9 @@ std::vector<ShaderJob> shader_jobs() {
     std::vector<ShaderJob> jobs = {{kShaders, "cs_color", "cs_5_0"}, {kShaders, "cs_depth", "cs_5_0"}, {kShaders, "vs", "vs_5_0"},
                                    {kShaders, "ps", "ps_5_0"}};
     for (const auto& k : kernels_of(kShadersX.c_str())) jobs.push_back({kShadersX.c_str(), k, "cs_5_0"});
+    // Keep the separately cached tether source in the baked pack too; otherwise its optional
+    // span-pyramid shaders are compiled synchronously when the presenter probes the feature.
+    for (const auto& k : kernels_of(kShadersTether)) jobs.push_back({kShadersTether, k, "cs_5_0"});
     return jobs;
 }
 bool Renderer::bake_shaders(const std::wstring& file, std::string& report) {
