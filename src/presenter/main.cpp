@@ -1464,7 +1464,11 @@ void render_thread() {
                 logf("continuous-warp span pyramid could not be enabled; using the established span search");
             }
         }
-        renderer.set_tether_fine_fast(settings.tether_fine_fast != 0);
+        if (!renderer.set_tether_fine_fast(settings.tether_fine_fast != 0) && settings.tether_fine_fast != 0) {
+            sh.settings.tether_fine_fast = 0;
+            settings.tether_fine_fast = 0;
+            logf("fast three-pass tether solver unavailable; using the original five-pass solver");
+        }
         // (the memory guard: what it let go of stays off - see MemoryGuard)
         // (reprojection turned back on while the guard holds something back: a retry - everything back, checked again at once;
         // MemoryGuard::retry - VramRetryOnToggle=0 turns it off)
