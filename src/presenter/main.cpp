@@ -1468,7 +1468,7 @@ void render_thread() {
         while (foreground_mouse_read < written && drained < 128) {
             const ForegroundMouseEvent e = sh.foreground_mouse.events[foreground_mouse_read % kForegroundMouseRingSize];
             if (sh.overlay_open) {
-                if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
+                if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", e.qpc, e.dx, e.dy);
                 ++foreground_mouse_read;
                 ++drained;
                 continue;
@@ -1480,7 +1480,7 @@ void render_thread() {
             }
             if (!g_app.model.mouse.try_add(seconds(e.qpc), e.dx, e.dy, false)) break;
             g_mouse_foreground_mode = true;
-            if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\\n", e.qpc, e.dx, e.dy);
+            if (rec(g_app.csv_mouse)) wr(g_app.csv_mouse, "%lld,%ld,%ld\n", e.qpc, e.dx, e.dy);
             if (!foreground_mouse_announced) {
                 logf("foreground raw mouse stream active; background input fallback bypassed");
                 foreground_mouse_announced = true;

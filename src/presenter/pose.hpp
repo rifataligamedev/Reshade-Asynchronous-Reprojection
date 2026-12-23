@@ -238,7 +238,7 @@ private:
         double ts = t;
         if (!samples_.empty() && t > samples_.back().t) {
             const double gap = t - samples_.back().t;
-            if (gap < kMovingGap) {
+            if (spread_ && gap < kMovingGap) {
                 gaps_[gap_n_ % kGaps] = gap;
                 ++gap_n_;
             }

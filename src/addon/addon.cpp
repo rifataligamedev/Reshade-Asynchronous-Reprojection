@@ -68,6 +68,7 @@ std::atomic<bool> g_foreground_mouse_exact_target{false};
 std::atomic<bool> g_foreground_mouse_hook_enabled{false};
 std::atomic<long> g_foreground_mouse_hook_inflight{0};
 DWORD g_foreground_mouse_failed_tid = 0;
+ULONGLONG g_foreground_mouse_retry_at = 0;
 
 LRESULT CALLBACK foreground_mouse_getmessage_hook(int code, WPARAM wparam, LPARAM lparam) {
     bool entered = false;
@@ -145,14 +146,14 @@ void ensure_foreground_mouse_hook() {
     if (!target_tid || target_pid != GetCurrentProcessId()) {
         remove_foreground_mouse_hook_locked();
         g_foreground_mouse_failed_tid = 0;
+        g_foreground_mouse_retry_at = 0;
         return;  // no in-process raw-mouse target: keep the existing background listener
     }
-    if (!g_foreground_mouse_hook && g_foreground_mouse_failed_tid == target_tid) return;
-    if (g_foreground_mouse_hook && g_foreground_mouse_hook_tid == target_tid) {
-        g_foreground_mouse_target.store(target, std::memory_order_release);
-        g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
-        return;
-    }
+    if (!g_foreground_mouse_hook && g_foreground_mouse_failed_tid == target_tid &&
+        GetTickCount64() < g_foreground_mouse_retry_at) return;
+    if (g_foreground_mouse_hook && g_foreground_mouse_hook_tid == target_tid &&
+        g_foreground_mouse_target.load(std::memory_order_acquire) == target &&
+        g_foreground_mouse_exact_target.load(std::memory_order_acquire) == exact_target) return;
 
     remove_foreground_mouse_hook_locked();
     g_foreground_mouse_shared.store(shared, std::memory_order_release);
@@ -160,16 +161,21 @@ void ensure_foreground_mouse_hook() {
     g_foreground_mouse_exact_target.store(exact_target, std::memory_order_release);
     HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE, foreground_mouse_getmessage_hook, nullptr, target_tid);
     if (!hook) {
+        const bool first_failure = g_foreground_mouse_failed_tid != target_tid;
         g_foreground_mouse_failed_tid = target_tid;
-        char message[160];
-        std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input hook unavailable on thread %lu (error %lu); using background input",
-                      target_tid, GetLastError());
-        fw::diag_log(reshade::log::level::info, message);
+        g_foreground_mouse_retry_at = GetTickCount64() + 5000;
+        if (first_failure) {
+            char message[160];
+            std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input hook unavailable on thread %lu (error %lu); using background input",
+                          target_tid, GetLastError());
+            fw::diag_log(reshade::log::level::info, message);
+        }
         return;
     }
     g_foreground_mouse_hook = hook;
     g_foreground_mouse_hook_tid = target_tid;
     g_foreground_mouse_failed_tid = 0;
+    g_foreground_mouse_retry_at = 0;
     g_foreground_mouse_hook_enabled.store(true, std::memory_order_release);
     char message[128];
     std::snprintf(message, sizeof(message), "XPAR: foreground Raw Input observer installed on game thread %lu", target_tid);
@@ -181,6 +187,7 @@ void shutdown_foreground_mouse_hook() {
     remove_foreground_mouse_hook_locked();
     g_foreground_mouse_shared.store(nullptr, std::memory_order_release);
     g_foreground_mouse_failed_tid = 0;
+    g_foreground_mouse_retry_at = 0;
 }
 
 std::uint32_t to_dxgi_color_space(color_space cs) {
