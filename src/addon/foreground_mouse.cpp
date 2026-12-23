@@ -27,6 +27,7 @@ std::atomic<DWORD> g_mouse_flags{0};
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_registered{false};
 std::atomic<bool> g_capture_enabled{false};
+std::atomic<bool> g_initial_registration{false};
 std::mutex g_start_mutex;
 std::atomic<std::uint64_t> g_packet_written{0};
 std::array<RAWINPUT, kPacketCount> g_packets{};
@@ -149,6 +150,12 @@ DWORD WINAPI mouse_window_thread(void* ready_event) {
 
 BOOL WINAPI hooked_register_raw_input_devices(PCRAWINPUTDEVICE devices, UINT count, UINT size) {
     if (!g_real_register_raw_input_devices) return FALSE;
+    // Only redirect registrations that existed when takeover was installed, or re-registrations
+    // after the helper has already taken ownership. If the game registers later, leave its normal
+    // WM_INPUT path untouched so the foreground observer remains a working fallback.
+    if (!g_initial_registration.load(std::memory_order_acquire) &&
+        !g_capture_enabled.load(std::memory_order_acquire))
+        return g_real_register_raw_input_devices(devices, count, size);
     if (!devices || count == 0 || count > 64 || size != sizeof(RAWINPUTDEVICE))
         return g_real_register_raw_input_devices(devices, count, size);
 
@@ -183,7 +190,8 @@ BOOL WINAPI hooked_register_raw_input_devices(PCRAWINPUTDEVICE devices, UINT cou
     } else if (result && remove_mouse) {
         g_mouse_target.store(nullptr, std::memory_order_release);
         g_registered.store(false, std::memory_order_release);
-        g_capture_enabled.store(false, std::memory_order_release);
+        // Keep takeover armed: a later registration can be redirected again without
+        // switching back to a second producer while the observer is already shut down.
     }
     return result;
 }
@@ -289,7 +297,10 @@ bool start_foreground_mouse_takeover(Shared* shared, HMODULE module) {
         for (UINT i = 0; i < actual; ++i) {
             if (devices[i].usUsagePage == 0x01 && devices[i].usUsage == 0x02 &&
                 !(devices[i].dwFlags & (RIDEV_REMOVE | RIDEV_EXCLUDE | RIDEV_PAGEONLY))) {
-                if (!hooked_register_raw_input_devices(&devices[i], 1, sizeof(RAWINPUTDEVICE))) {
+                g_initial_registration.store(true, std::memory_order_release);
+                const BOOL registered = hooked_register_raw_input_devices(&devices[i], 1, sizeof(RAWINPUTDEVICE));
+                g_initial_registration.store(false, std::memory_order_release);
+                if (!registered) {
                     patch_import(game, "USER32.dll", "RegisterRawInputDevices", old_register);
                     patch_import(game, "USER32.dll", "GetRawInputData", old_get);
                     g_real_get_raw_input_data = nullptr;
@@ -309,7 +320,9 @@ bool start_foreground_mouse_takeover(Shared* shared, HMODULE module) {
 }
 
 bool foreground_mouse_takeover_active() {
-    return g_active.load(std::memory_order_acquire);
+    return g_active.load(std::memory_order_acquire) &&
+           g_registered.load(std::memory_order_acquire) &&
+           g_capture_enabled.load(std::memory_order_acquire);
 }
 
 void activate_foreground_mouse_takeover() {
