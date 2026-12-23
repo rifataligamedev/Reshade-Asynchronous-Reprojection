@@ -259,7 +259,6 @@ public:
         if (distant.size() >= 16) {
             if (!learned_locked_) learn_fov(distant, all, w, h, noisy, found);
             const double f = focal(h), fp = (h * 0.5) / std::tan((follow_zoom ? fprev_fov : fov_) * 0.5);
-            omega = linear_rotation(distant, w, h, f, fp);
             double e = fit_rotation(distant, w, h, f, omega, fp);  // distant samples constrain rotation; translation is fitted later
             // Reject samples the rotation does not explain (moving objects, near geometry), then refit.
             std::vector<double> errs;
