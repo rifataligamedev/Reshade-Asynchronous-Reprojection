@@ -67,14 +67,6 @@ if ($rows.Count -eq 0) {
     throw "The capture contains no present events for $ProcessName. Check that the presenter stayed running during the capture."
 }
 
-$applicationColumn = $rows[0].PSObject.Properties["Application"]
-if ($applicationColumn) {
-    $rows = @($rows | Where-Object { $_.Application -ieq $ProcessName })
-}
-if ($rows.Count -eq 0) {
-    throw "The CSV has no rows for $ProcessName."
-}
-
 function Get-NumericColumn {
     param(
         [object[]]$InputRows,
