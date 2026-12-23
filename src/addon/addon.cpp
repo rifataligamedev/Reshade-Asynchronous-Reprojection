@@ -1892,10 +1892,10 @@ void draw_overlay(effect_runtime*) {
         hint("Uses three fine correction passes instead of five. May reduce GPU work, but can leave more motion error around difficult edges.");
         bool reflex_gather = s.reflex_fast_gather != 0;
         if (ImGui::Checkbox("Reflex-style fast gather (small turns)", &reflex_gather)) s.reflex_fast_gather = reflex_gather;
-        hint("For small, pure camera turns, uses one exact inverse-projection lookup instead of iterative pixel searching. Automatically falls back when depth, masks, tethering, or other complex handling is needed. Experimental and off by default.");
+        hint("For small, pure camera turns, uses a compact exact inverse-projection shader instead of iterative pixel searching. It requires no mask/UI layer, no tether or history fill, and dithered edge handling; otherwise XPAR uses its normal warp. Experimental and off by default.");
         bool reflex_late = s.reflex_late_camera != 0;
         if (ImGui::Checkbox("Reflex-style late camera sample", &reflex_late)) s.reflex_late_camera = reflex_late;
-        hint("After recording a simple gather warp, re-predicts the camera from newer input and updates its GPU-visible matrix before submission. Currently limited to Auto prediction mode 5 and the fast-gather path. Experimental and off by default.");
+        hint("After recording a simple gather warp, re-predicts from newer input and updates its GPU-visible matrix before submission. Requires fast gather and Auto prediction mode 5; edge-budget and small-turn checks can reject the update. Experimental and off by default.");
         ImGui::TextDisabled("Changes apply while the game is running. These choices are remembered per game; all are off by default.");
     }
 
