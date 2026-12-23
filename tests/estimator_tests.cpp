@@ -181,6 +181,24 @@ int main() {
     std::printf("learned vertical FOV %.2f deg (true 60), locked %d\n", est.vertical_fov() * 180 / kPi, int(est.fov_locked()));
     EXPECT(std::fabs(est.vertical_fov() - fov) < 1.5 * kPi / 180, "field of view learned (%.2f deg)", est.vertical_fov() * 180 / kPi);
     EXPECT(est.fov_locked(), "field of view locks");
+    // Dense sample grids exercise the initial translation fit's bounded, spatially distributed subset.
+    {
+        CameraEstimator dense;
+        for (int i = 0; i < 80; ++i)
+            dense.update(make({turn(rng) * 0.5, turn(rng), 0}, fov, 0.10, rng, {0, 0, 0}, 0, 64, 36), kW, kH, game);
+        const CameraEstimator::V3 dense_turn{0.004, 0.025, 0}, dense_move{0.04, 0, 0.02};
+        const auto dense_samples = make(dense_turn, fov, 0.10, rng, dense_move, 0, 160, 90);
+        dense.update(dense_samples, kW, kH, game);
+        const auto fitted_turn = dense.last_omega(), fitted_move = dense.last_translation();
+        double turn_error = 0, move_error = 0;
+        for (int k = 0; k < 3; ++k) {
+            turn_error = std::max(turn_error, std::fabs(fitted_turn[k] - dense_turn[k]));
+            move_error = std::max(move_error, std::fabs(fitted_move[k] - dense_move[k]));
+        }
+        std::printf("dense 160x90 sample grid: rotation error %.2e rad, translation error %.2e\n", turn_error, move_error);
+        EXPECT(!dense.last_rejected() && turn_error < 5e-4 && move_error < 5e-3,
+               "dense-grid subset fit preserves camera accuracy (%g, %g)", turn_error, move_error);
+    }
     const CameraEstimator::V3 omega{0.004, 0.025, 0};
     const CameraEstimator::V3 strafe{0.04, 0, 0.02};
     const auto s = make(omega, fov, 0.10, rng, strafe);
