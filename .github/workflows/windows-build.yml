@@ -107,9 +107,12 @@ jobs:
           $vsGlobals = "CLToolExe=cl.exe;CLToolPath=$ccacheDir;TrackFileAccess=false;UseMultiToolTask=true;DebugInformationFormat=OldStyle"
           cmake -S . -B build -A x64 -DFW_NGX_DIR=third_party/DLSS -DBUILD_TESTING=ON "-DCMAKE_VS_GLOBALS=$vsGlobals"
 
-      - name: Build add-on, presenter, shaders, and tests
+      # Build only the production binaries, the presenter's freshness check,
+      # and the two test executables run below. The default ALL_BUILD also
+      # compiles unrelated test programs (including the GPU pipeline test).
+      - name: Build add-on, presenter, shaders, and required tests
         id: build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel --target FrameWarpAddon verify_presenter estimator_tests pose_tests
 
       - name: Save compiled shader cache
         if: ${{ steps.build.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true' }}
