@@ -292,21 +292,22 @@ force diagnostics on with `DiagnosticsOn=1` under `[FrameWarp]` in `ReShade.ini`
 
 ## Experimental foreground mouse capture
 
-The default foreground observer does not change the game's Raw Input registration. An optional, more
-aggressive backend can capture mouse reports on a dedicated high-priority window thread and forward
-them to the game:
+By default, XPAR uses a dedicated high-priority helper thread to capture foreground mouse reports
+and forward them to the game. This is intended to avoid the batching that can affect background Raw
+Input observers. It redirects the game's Raw Input registration and forwards synthetic `WM_INPUT`
+handles, so a per-game opt-out is available:
 
 ```ini
 [FrameWarp]
-ForegroundMouseTakeover=1
+ForegroundMouseTakeover=0
 ```
 
-This is **off by default** because it redirects the game's Raw Input registration and forwards synthetic
-`WM_INPUT` handles. It only activates when the game executable imports both `RegisterRawInputDevices`
-and `GetRawInputData`, and does not import `GetRawInputBuffer`. Games that dynamically resolve these
-APIs or read Raw Input from another module may not be compatible; leave the option off for those games.
-If the backend cannot initialise or re-route an existing registration, XPAR keeps its non-invasive
-foreground observer.
+The backend only activates when the game executable imports both `RegisterRawInputDevices` and
+`GetRawInputData`, and does not import `GetRawInputBuffer`. Games that dynamically resolve these APIs
+or read Raw Input from another module may not be compatible. If the backend cannot initialise or
+re-route an existing registration, XPAR automatically keeps its non-invasive foreground observer.
+Set the option to `0` only if a game has mouse-input problems with the default takeover; removing the
+setting or setting it to `1` enables the preferred backend.
 
 ## Building from source
 
